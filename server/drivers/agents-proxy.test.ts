@@ -683,6 +683,7 @@ describe("agents-proxy MCP surface", () => {
       "cancel_wait",
       "propose_profile",
       "propose_model",
+      "call_user",
       "propose_team_memory",
       "skills_list",
       "skill_manage",

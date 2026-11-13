@@ -806,6 +806,16 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     });
     return confirmationResult(r, `the team memory entry for ${entryName}`, "entry");
   }
+  if (name === "call_user") {
+    const reason = String(args.reason ?? "").trim();
+    if (!reason) return { text: "call_user needs a short reason.", isError: true };
+    const r = await api("/api/internal/calls", {
+      method: "POST",
+      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, reason, urgent: args.urgent === true }),
+    });
+    if (r.decision === "ring") return { text: "It is ringing the person now. Carry on; they will answer or decline." };
+    return { text: String(r.reason ?? r.error ?? "The call was not placed.") + " Carry on in chat instead.", isError: r.error != null };
+  }
   if (member === "session_search") {
     const q = String(args.query ?? "").trim();
     const since = typeof args.since === "string" ? args.since.trim() : "";

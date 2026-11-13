@@ -1939,6 +1939,27 @@
       }
     },
     {
+      "name": "call_user",
+      "description": "Ring the person's phone or app with a short reason. Only works if they allowed calls from you; it can be refused by their quiet hours or a rate limit, and then you carry on in chat.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "One short sentence on why you are calling."
+          },
+          "urgent": {
+            "type": "boolean",
+            "description": "Only for something that cannot wait; it may ring through quiet hours."
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    {
       "name": "propose_team_memory",
       "description": "Save a shared fact or decision for your team. It applies immediately, with an Undo for the person; on a pending result end this turn and do not claim it is remembered.",
       "inputSchema": {

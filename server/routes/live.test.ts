@@ -78,6 +78,14 @@ describe("live routes", () => {
     expect(res.body).toEqual({ call: expect.objectContaining({ callId: "c1" }), transport: { type: "webrtc", sdp: "answer" } });
     expect(d.calls.start).toHaveBeenCalledWith(expect.objectContaining({ botId: "bot1", botName: "Ada", threadId: "t1", client: "ios", sdp: "v=0\r\n" }));
   });
+  it("returns a Gemini call's transport, and not a webrtc answer", async () => {
+    const gemini = { type: "gemini" as const, path: "/api/live/gemini/s1", token: "tok", inputRate: 16000 as const, outputRate: 24000 as const };
+    const base = deps();
+    const call = base.calls.current()!;
+    const d = deps({ calls: { ...base.calls, start: vi.fn(async () => ({ call, gemini })) } });
+    const res = await request(d, "POST", "/api/live/session", { botId: "bot1", client: "web" });
+    expect(res).toEqual({ status: 201, body: { call: expect.objectContaining({ callId: "c1" }), transport: gemini } });
+  });
   it("starts the call as the person who asked", async () => {
     const d = deps();
     await request(d, "POST", "/api/live/session", { botId: "bot1", threadId: "t1", sdp: "v=0\r\n", client: "android" });

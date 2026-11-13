@@ -13426,6 +13426,21 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         });
         return json(res, 201, proposed);
       }
+      if (method === "POST" && path === "/api/internal/calls") {
+        const parsed = z.object({
+          fromBotId: z.string().min(1).max(128),
+          fromThreadId: z.string().min(1).max(128),
+          reason: z.string().trim().min(1).max(200),
+          urgent: z.boolean().optional(),
+        }).strict().safeParse(await readInternalBody());
+        if (!parsed.success) return json(res, 400, { error: "invalid call request" });
+        const body = parsed.data;
+        const from = store.bot(body.fromBotId);
+        if (!from) return json(res, 403, { error: "unknown sender" });
+        if (!connectorThread(from.id, body.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+        const { verdict, call } = incomingCalls.request({ botId: from.id, threadId: body.fromThreadId, reason: body.reason, ...(body.urgent ? { urgent: true } : {}) });
+        return json(res, 200, { decision: verdict.decision, reason: verdict.reason, ...(call ? { callId: call.id } : {}) });
+      }
       if (method === "POST" && path === "/api/internal/team-memory") {
         const parsed = z.object({
           fromBotId: z.string().min(1).max(128),
