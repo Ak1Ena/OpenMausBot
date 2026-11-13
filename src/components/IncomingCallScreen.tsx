@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Phone, PhoneOff } from "lucide-react";
 
+import { takeIncomingCallParam } from "@/lib/call-push";
 import { t } from "@/lib/i18n";
 import { dropIncomingCall, replaceIncomingCalls, useIncomingCalls, type IncomingAnswer } from "@/lib/incoming-calls";
 import { isLiveCallRunning, startLiveCall, useLiveMedia } from "@/lib/live-call-media";
@@ -80,10 +81,38 @@ export function IncomingCallScreen({ call }: { call: IncomingCall }) {
 export function IncomingCallHost() {
   const { state } = useStore();
   const calls = useIncomingCalls();
+  const [gone, setGone] = useState(false);
+  // A ring notification opens `/?incomingCall=<id>`, or a window that is already open is told the id; either way the
+  // server's list says whether that call still rings.
+  const linked = useRef<string | null>(null);
+  linked.current ??= takeIncomingCallParam();
+  const refresh = (wanted: string | null) =>
+    api<{ calls: IncomingCall[] }>("/api/calls/incoming")
+      .then((body) => {
+        replaceIncomingCalls(body.calls);
+        setGone(wanted !== null && !body.calls.some((call) => call.id === wanted));
+      })
+      .catch(() => undefined);
   useEffect(() => {
     if (!state.connected) return;
-    void api<{ calls: IncomingCall[] }>("/api/calls/incoming").then((body) => replaceIncomingCalls(body.calls)).catch(() => undefined);
+    void refresh(linked.current);
+    linked.current = null;
   }, [state.connected]);
+  useEffect(() => {
+    const worker = globalThis.navigator?.serviceWorker;
+    if (!worker) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "call.open" && typeof event.data.callId === "string") void refresh(event.data.callId);
+    };
+    worker.addEventListener("message", onMessage);
+    return () => worker.removeEventListener("message", onMessage);
+  }, []);
+  useEffect(() => {
+    if (!gone) return;
+    const timer = setTimeout(() => setGone(false), 6000);
+    return () => clearTimeout(timer);
+  }, [gone]);
   const call = calls[0];
-  return call ? <IncomingCallScreen key={call.id} call={call} /> : null;
+  if (call) return <IncomingCallScreen key={call.id} call={call} />;
+  return gone ? <div role="status" className="fixed inset-x-4 top-4 z-[1000] mx-auto max-w-sm rounded-xl border border-hairline bg-panel px-4 py-3 text-center text-[13px] text-ink shadow-lg">{t("call.incoming.gone")}</div> : null;
 }
