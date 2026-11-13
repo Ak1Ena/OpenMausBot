@@ -1,20 +1,42 @@
 // The provider key is never read or written here; without one a start answers 409 `needsKey`. A phone can never send device-revoked.
 import type { IncomingMessage } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveProvider, LiveSettings } from "../../shared/wire.ts";
+import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveGeminiClientFrame, LiveProvider, LiveSettings } from "../../shared/wire.ts";
+import { GEMINI_LIVE_MODELS, GEMINI_LIVE_VOICES, type GeminiLiveModel } from "../../shared/live-call-wire.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { azureLiveDeployment, azureOpenAiRoot, LiveSessionError, MAX_SDP_BYTES } from "../live-call.ts";
 import { LiveCallBusyError, type LiveCallController } from "../live-call-controller.ts";
 import { RELAY_POLL_MS } from "../live-fish.ts";
+import type { GeminiRelay } from "../live-gemini.ts";
+import { isSameOrigin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
+import type { Upgrades } from "./upgrades.ts";
 
 export interface LiveRouteDeps {
   calls: Pick<LiveCallController, "start" | "end" | "current" | "deviceRevoked">;
   resolveTarget(botId: string, threadId: string | undefined): { botId: string; botName: string; threadId: string } | null;
   settings(): LiveSettings;
-  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; voice?: string; readTypedReplies?: boolean; idleMinutes?: number }): Promise<LiveSettings>;
+  saveSettings(patch: { provider?: LiveProvider; geminiModel?: GeminiLiveModel; geminiVoice?: (typeof GEMINI_LIVE_VOICES)[number]; azureEndpoint?: string; azureDeployment?: string; voice?: string; readTypedReplies?: boolean; idleMinutes?: number }): Promise<LiveSettings>;
   /** A running Fish Audio call's relay, only for the token its start answered with. */
   fishRelay(sessionId: string, token: string): { receive(events: LiveFishRelayEvent[], from?: number): void; poll(waitMs: number): Promise<{ commands: LiveFishRelayCommand[]; closed: boolean }> } | null;
+  /** A running Gemini call's relay, only for the token its start answered with. */
+  geminiRelay(sessionId: string, token: string): GeminiRelay | null;
+  /** Where the call's audio WebSocket is accepted; the key stays here, only audio and the call's token cross it. */
+  upgrades: Pick<Upgrades, "route" | "pending">;
+  /** Whether the sign-in a socket was opened with still stands. */
+  live(auth: RequestAuth): boolean;
 }
+
+const GEMINI_SOCKET = /^\/api\/live\/gemini\/([\w-]{1,120})$/;
+const GEMINI_HELLO_MS = 10_000;
+const GEMINI_MAX_FRAME_BYTES = 256 * 1024;
+const GEMINI_RECHECK_MS = 5_000;
+const geminiFrame = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("hello"), token: z.string().min(1).max(200) }).strict(),
+  z.object({ type: z.literal("audio"), data: z.string().min(1).max(200_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict(),
+  z.object({ type: z.literal("end") }).strict(),
+]);
 
 const id = z.string().regex(/^[\w-]{1,120}$/);
 const sessionBody = z.object({
@@ -43,7 +65,9 @@ const relayBody = z.object({
 }).strict();
 // Strict, so `key` is refused rather than ignored: the key is saved only through the credential store or PUT /api/config.
 const settingsBody = z.object({
-  provider: z.enum(["openai", "azure", "fish"]).optional(),
+  provider: z.enum(["openai", "azure", "fish", "gemini"]).optional(),
+  geminiModel: z.enum(GEMINI_LIVE_MODELS).optional(),
+  geminiVoice: z.enum(GEMINI_LIVE_VOICES).optional(),
   // "" clears the field. Anything else must be an https Azure OpenAI host, since the key is sent there.
   azureEndpoint: z.string().trim().max(300).refine((url) => url === "" || azureOpenAiRoot(url) !== null).optional(),
   azureDeployment: z.string().trim().max(64).refine((name) => name === "" || azureLiveDeployment(name) === name).optional(),
@@ -70,8 +94,56 @@ async function bodyOf(req: IncomingMessage, readBody: RouteContext["readBody"]):
 }
 
 export function createLiveRoutes(deps: LiveRouteDeps): RouteHandler {
+  const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: GEMINI_MAX_FRAME_BYTES });
+  deps.upgrades.route((path) => GEMINI_SOCKET.test(path));
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (!path.startsWith("/api/live/")) return PASS;
+
+    const geminiSession = GEMINI_SOCKET.exec(path)?.[1];
+    if (geminiSession) {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const pending = deps.upgrades.pending(req);
+      if (!pending) return json(res, 426, { error: "WebSocket upgrade required" });
+      if (!isSameOrigin(req)) return json(res, 403, { error: "forbidden: cross-origin request" });
+      if (!deps.live(auth)) return json(res, 401, { error: "Sign-in expired" });
+      if (pending.socket.destroyed) return;
+      pending.release();
+      sockets.handleUpgrade(req, pending.socket, pending.head, (ws) => {
+        let session: ReturnType<GeminiRelay["attachClient"]> | null = null;
+        const hello = setTimeout(() => ws.close(4401, "hello expected"), GEMINI_HELLO_MS);
+        hello.unref();
+        const recheck = setInterval(() => { if (!deps.live(auth)) ws.close(4401, "sign-in expired"); }, GEMINI_RECHECK_MS);
+        recheck.unref();
+        ws.on("error", () => ws.terminate());
+        ws.on("message", (data, isBinary) => {
+          let frame: LiveGeminiClientFrame | undefined;
+          try {
+            const parsed = geminiFrame.safeParse(isBinary ? undefined : JSON.parse(data.toString()));
+            frame = parsed.success ? parsed.data : undefined;
+          } catch { /* not JSON */ }
+          if (!frame) return ws.close(4400, "bad frame");
+          if (!session) {
+            if (frame.type !== "hello") return ws.close(4400, "hello expected");
+            clearTimeout(hello);
+            const relay = deps.geminiRelay(geminiSession, frame.token);
+            if (!relay) return ws.close(4404, "that call is not running");
+            session = relay.attachClient({
+              send: (out) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(out)); },
+              close: () => ws.close(1000, "replaced"),
+            });
+            return;
+          }
+          if (frame.type !== "hello") session.frame(frame);
+        });
+        ws.once("close", () => {
+          clearTimeout(hello);
+          clearInterval(recheck);
+          session?.left();
+        });
+      });
+      res.detachSocket(pending.socket);
+      return;
+    }
 
     if (method === "POST" && path === "/api/live/session") {
       const parsed = sessionBody.safeParse(await bodyOf(req, readBody));

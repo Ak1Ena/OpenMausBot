@@ -6,8 +6,9 @@ import {
 } from "../shared/live-approval.ts";
 import { clampAppend, commentaryChunks, LiveTranscript } from "../shared/live-call.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
-import type { LiveCallRecord, LiveCallState, LiveClient, LiveEndReason, LiveFishTransport, LiveProvider } from "../shared/wire.ts";
+import type { LiveCallRecord, LiveCallState, LiveClient, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { FISH_AGENT_VOICE } from "./live-fish.ts";
+import { DEFAULT_GEMINI_LIVE_VOICE } from "../shared/live-call-wire.ts";
 import { LIVE_NEEDS_KEY, liveAuthHeaders, liveCallSummaryLine, liveProviderName, LiveSessionError, liveVoice, spokenHangUp, type LiveEndpoint } from "./live-call.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message, StoreChange } from "./store.ts";
@@ -40,8 +41,11 @@ export interface LiveSocket {
 }
 
 export type LiveActivity = "idle" | "working" | "waiting";
-export type LiveSessionAnswer = { sessionId: string; sdp: string } | { sessionId: string; fish: LiveFishTransport };
-export type LiveCallStarted = { call: LiveCallState; sdp: string; fish?: undefined } | { call: LiveCallState; sdp?: undefined; fish: LiveFishTransport };
+export type LiveSessionAnswer = { sessionId: string; sdp: string } | { sessionId: string; fish: LiveFishTransport } | { sessionId: string; gemini: LiveGeminiTransport };
+export type LiveCallStarted =
+  | { call: LiveCallState; sdp: string; fish?: undefined; gemini?: undefined }
+  | { call: LiveCallState; sdp?: undefined; fish: LiveFishTransport; gemini?: undefined }
+  | { call: LiveCallState; sdp?: undefined; fish?: undefined; gemini: LiveGeminiTransport };
 export const LIVE_FISH_NEEDS_APP = "Live calls through Fish Audio work in the desktop app or a web browser, not in the phone app yet.";
 export type LiveSendResult = { kind: "started" | "steered"; messageId: string } | { kind: "queued"; queueId: string };
 export type LiveRespondResult = { ok: true } | { ok: false; error: string };
@@ -56,11 +60,13 @@ export interface LiveCallDeps {
   activity(botId: string, threadId: string): LiveActivity;
   broadcast(frame: { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }): void;
   /** `endpoint` null, or a `setupProblem`, refuses the call with that message (409). */
-  settings(): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; readTypedReplies: boolean; idleMinutes: number };
+  settings(): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; readTypedReplies: boolean; idleMinutes: number };
   /** Why this caller may not hold a call through Azure OpenAI; null when they may. Required, so no wiring can leave it out. */
   azureRefusal(auth: RequestAuth): string | null;
   /** The same for Fish Audio, where the harness hears the call only through its client's reports. Required too. */
   fishRefusal(auth: RequestAuth): string | null;
+  /** The same for Gemini, whose key the harness holds and whose audio passes through it. Required too. */
+  geminiRefusal(auth: RequestAuth): string | null;
   /** `sdp` is "" on Fish Audio, which answers with `fish` instead of an SDP answer. */
   createSession(input: { key: string; endpoint: LiveEndpoint; sdp: string; botId: string; threadId: string; voice: string }): Promise<LiveSessionAnswer>;
   openSocket(url: string, key: string, endpoint: LiveEndpoint): LiveSocket;
@@ -169,30 +175,32 @@ export class LiveCallController {
     const settings = this.deps.settings();
     // First: someone refused here is not told about a running call, or sent to set Azure or Fish Audio up.
     const limited = settings.provider === "azure" || settings.endpoint?.provider === "azure" ? "azure"
-      : settings.provider === "fish" || settings.endpoint?.provider === "fish" ? "fish" : null;
+      : settings.provider === "fish" || settings.endpoint?.provider === "fish" ? "fish"
+      : settings.provider === "gemini" || settings.endpoint?.provider === "gemini" ? "gemini" : null;
     if (limited) {
-      const refusal = limited === "azure" ? this.deps.azureRefusal(input.auth) : this.deps.fishRefusal(input.auth);
+      const refusal = limited === "azure" ? this.deps.azureRefusal(input.auth) : limited === "fish" ? this.deps.fishRefusal(input.auth) : this.deps.geminiRefusal(input.auth);
       if (refusal) {
         this.deps.log(`[live] call refused bot=${input.botId} client=${input.client} provider=${limited}`);
         throw new LiveSessionError(refusal, 403);
       }
     }
     const fish = limited === "fish";
+    const gemini = limited === "gemini";
     if (fish && (input.client === "ios" || input.client === "android")) throw new LiveSessionError(LIVE_FISH_NEEDS_APP, 400);
-    if (!fish && !input.sdp) throw new LiveSessionError("The call request was not valid.", 400);
+    if (!fish && !gemini && !input.sdp) throw new LiveSessionError("The call request was not valid.", 400);
     if (this.call && this.call.state.status !== "ended") throw new LiveCallBusyError({ ...this.call.state });
     if (input.device && this.revokedDevices.has(input.device)) throw new LiveCallSignedOutError();
     const key = settings.key.trim();
     const endpoint = settings.endpoint;
     if (settings.setupProblem || !key || !endpoint) throw new LiveSessionError(settings.setupProblem || LIVE_NEEDS_KEY, 409);
-    if (fish !== (endpoint.provider === "fish")) throw new LiveSessionError(settings.setupProblem || LIVE_NEEDS_KEY, 409);
-    const voice = fish ? FISH_AGENT_VOICE : liveVoice(settings.voice);
+    if (fish !== (endpoint.provider === "fish") || gemini !== (endpoint.provider === "gemini")) throw new LiveSessionError(settings.setupProblem || LIVE_NEEDS_KEY, 409);
+    const voice = fish ? FISH_AGENT_VOICE : gemini ? settings.geminiVoice ?? DEFAULT_GEMINI_LIVE_VOICE : liveVoice(settings.voice);
     const call = this.newCall(input, key, endpoint, voice);
     // Taken before the first await: a second start in the same tick is refused.
     this.call = call;
     let session: LiveSessionAnswer;
     try {
-      session = await this.deps.createSession({ key, endpoint, sdp: fish ? "" : input.sdp ?? "", botId: input.botId, threadId: input.threadId, voice });
+      session = await this.deps.createSession({ key, endpoint, sdp: fish || gemini ? "" : input.sdp ?? "", botId: input.botId, threadId: input.threadId, voice });
     } catch (error) {
       if (this.call === call) this.call = null;
       this.deps.log(`[live] call failed bot=${input.botId} client=${input.client} status=${error instanceof LiveSessionError ? error.status : "error"}`);
@@ -221,6 +229,7 @@ export class LiveCallController {
       if (!sidebandOpened) this.closeOrphan(session.sessionId, key, endpoint);
       throw error;
     }
+    if ("gemini" in session) return { call: { ...call.state }, gemini: session.gemini };
     return "fish" in session ? { call: { ...call.state }, fish: session.fish } : { call: { ...call.state }, sdp: session.sdp };
   }
 
@@ -311,7 +320,7 @@ export class LiveCallController {
     call.socket = socket;
     const attachTimer = this.later(call, () => {
       if (!call.attached) this.finish(call, "sideband-lost", `The call could not connect to ${liveProviderName(call.endpoint.provider)}.`);
-    }, call.endpoint.provider === "fish" ? FISH_ATTACH_TIMEOUT_MS : ATTACH_TIMEOUT_MS);
+    }, call.endpoint.provider === "fish" || call.endpoint.provider === "gemini" ? FISH_ATTACH_TIMEOUT_MS : ATTACH_TIMEOUT_MS);
     socket.onopen = () => {
       call.attached = true;
       this.clear(call, attachTimer);

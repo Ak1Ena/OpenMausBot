@@ -6,6 +6,8 @@ import type { RequestAuth } from "./request-auth.ts";
 export const LIVE_AZURE_REFUSAL = "Live calls here go through Azure OpenAI, so only an admin or the owner of this server can start one. Ask an admin if you need a call.";
 export const LIVE_FISH_REFUSAL = "Live calls here go through Fish Audio, so only an admin or the owner of this server can start one. Ask an admin if you need a call.";
 
+export const LIVE_GEMINI_REFUSAL = "Live calls here go through Gemini, so only an admin or the owner of this server can start one. Ask an admin if you need a call.";
+
 export interface LiveCallPlace {
   /** A local request may not be the owner, because other people use this server and every bot's shell is a local caller
    * too: a Team Cloud, a shared workspace, a sign-in list that lets others in, or a chat-only device. False in the desktop
@@ -25,8 +27,12 @@ export function fishLiveCallRefusal(auth: RequestAuth, place: LiveCallPlace): st
   return azureLiveCallRefusal(auth, place, LIVE_FISH_REFUSAL);
 }
 
+export function geminiLiveCallRefusal(auth: RequestAuth, place: LiveCallPlace): string | null {
+  return azureLiveCallRefusal(auth, place, LIVE_GEMINI_REFUSAL);
+}
+
 /** The words for a session without the admin scope, which never reaches a Live route. Only the words: the request is refused either way. */
 export function liveScopeRefusal(cfg: Pick<AppConfig, "live">, method: string, path: string): string | null {
   if (method.toUpperCase() !== "POST" || path !== "/api/live/session") return null;
-  return cfg.live?.provider === "azure" ? LIVE_AZURE_REFUSAL : cfg.live?.provider === "fish" ? LIVE_FISH_REFUSAL : null;
+  return cfg.live?.provider === "azure" ? LIVE_AZURE_REFUSAL : cfg.live?.provider === "fish" ? LIVE_FISH_REFUSAL : cfg.live?.provider === "gemini" ? LIVE_GEMINI_REFUSAL : null;
 }

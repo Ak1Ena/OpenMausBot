@@ -9,6 +9,7 @@ export const DEFAULT_LIVE_VOICE = "marin";
 export const MAX_SDP_BYTES = 64 * 1024;
 export const LIVE_NEEDS_KEY = "Live calls use your own OpenAI key. Add it in Settings → API keys.";
 export const LIVE_NEEDS_AZURE = "Live calls through Azure OpenAI need the resource endpoint, the GPT-Live deployment name and its key. Add them in Call settings.";
+export const LIVE_NEEDS_GEMINI = "Live calls through Gemini use your Gemini API key. Add it in Settings → API keys.";
 export const LIVE_NEEDS_FISH = "Live calls through Fish Audio use your Fish Audio API key. Add it in Settings → API keys.";
 
 /** The client's data channel is untrusted: it may only hang up; every append goes over the sideband.
@@ -50,7 +51,7 @@ export interface LiveEndpoint {
 }
 
 export function liveProviderName(provider: LiveProvider): string {
-  return provider === "azure" ? "Azure OpenAI" : provider === "fish" ? "Fish Audio" : "OpenAI";
+  return provider === "azure" ? "Azure OpenAI" : provider === "fish" ? "Fish Audio" : provider === "gemini" ? "Gemini" : "OpenAI";
 }
 
 /** Only a loopback http URL is accepted, read at call time. */
@@ -99,8 +100,9 @@ export function liveAttachUrl(sessionId: string, endpoint: LiveEndpoint = openAi
   return `${endpoint.apiBase.replace(/^http/, "ws")}/live/sessions/${encodeURIComponent(sessionId)}/attach`;
 }
 
-/** Azure OpenAI takes a resource key in `api-key`; OpenAI and Fish Audio take a bearer token. */
+/** Azure OpenAI takes a resource key in `api-key`, Gemini in `x-goog-api-key`; OpenAI and Fish Audio take a bearer token. */
 export function liveAuthHeaders(provider: LiveProvider, key: string): Record<string, string> {
+  if (provider === "gemini") return { "x-goog-api-key": key };
   return provider === "azure" ? { "api-key": key } : { authorization: `Bearer ${key}` };
 }
 
@@ -125,6 +127,21 @@ export function liveHistoryFrom(messages: ReadonlyArray<Pick<Message, "role" | "
   return messages
     .filter((message) => message.kind === "text" && typeof message.text === "string" && (message.role === "user" || message.role === "bot"))
     .map((message) => ({ role: message.role === "user" ? "user" as const : "assistant" as const, text: message.text ?? "" }));
+}
+
+/** The latest messages of the chat a call starts from, oldest first, inside the history limits. */
+export function liveRecentHistory(history: LiveHistoryMessage[]): LiveHistoryMessage[] {
+  const picked: LiveHistoryMessage[] = [];
+  let total = 0;
+  for (const message of [...history].reverse()) {
+    if (picked.length >= HISTORY_MESSAGES) break;
+    const text = message.text.replace(/\s+/g, " ").trim().slice(0, HISTORY_MESSAGE_CHARS);
+    if (!text) continue;
+    if (total + text.length > HISTORY_TOTAL_CHARS) break;
+    total += text.length;
+    picked.unshift({ role: message.role, text });
+  }
+  return picked;
 }
 
 export class LiveSessionError extends Error {
@@ -184,17 +201,7 @@ export function spokenHangUp(text: string): boolean {
 }
 
 export function liveInitialInput(history: LiveHistoryMessage[]) {
-  const picked: LiveHistoryMessage[] = [];
-  let total = 0;
-  for (const message of [...history].reverse()) {
-    if (picked.length >= HISTORY_MESSAGES) break;
-    const text = message.text.replace(/\s+/g, " ").trim().slice(0, HISTORY_MESSAGE_CHARS);
-    if (!text) continue;
-    if (total + text.length > HISTORY_TOTAL_CHARS) break;
-    total += text.length;
-    picked.unshift({ role: message.role, text });
-  }
-  return picked.map((message) => message.role === "user"
+  return liveRecentHistory(history).map((message) => message.role === "user"
     ? { type: "message" as const, role: "user" as const, content: [{ type: "input_text" as const, text: message.text }] }
     : { type: "message" as const, role: "assistant" as const, content: [{ type: "output_text" as const, text: message.text }] });
 }

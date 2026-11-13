@@ -53,6 +53,7 @@ function setup(overrides: Partial<LiveCallDeps> = {}) {
     settings: () => settings,
     azureRefusal: vi.fn(() => null),
     fishRefusal: vi.fn(() => null),
+    geminiRefusal: vi.fn(() => null),
     createSession: vi.fn(async () => ({ sessionId: "sess_1", sdp: "answer-sdp" })),
     openSocket: (url, key) => { const socket = new FakeSocket(url, key); sockets.push(socket); return socket; },
     attachUrl: (id) => `ws://fake/${id}/attach`,

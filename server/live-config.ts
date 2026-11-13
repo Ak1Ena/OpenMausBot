@@ -1,14 +1,17 @@
 // Live calls' settings in config.json: schema, type and environment overrides, kept out of server/config.ts.
 import { z } from "zod";
+import { GEMINI_LIVE_MODELS, GEMINI_LIVE_VOICES, type GeminiLiveModel } from "../shared/live-call-wire.ts";
 
 export const LIVE_KEY_NEEDS_ENDPOINT = "Save the Azure endpoint first: a Live key works only with the endpoint it was saved for.";
 const NOWHERE = "nowhere";
 
-/** Live calls: `key` is a key for Live calls only; with `provider` "openai" (the default) a call without one uses `openai.key`, with "azure" it is the Azure resource's key and is required, with "fish" it is not used: Fish Audio calls use the Fish Audio key (`tts.fishKey`). `keyFor` says where `key` may go (`liveKeyTarget`): the server sets it when the key is saved and never takes it from a request; absent, the key is from before Azure was offered, so OpenAI's. `azureEndpoint` is the resource URL and `azureDeployment` the gpt-live-1 deployment name. `fishAgentId` is the Fish Audio agent a "fish" call starts, which the harness sets up on the account of the key whose `fishKeyPrint` is `fishAgentFor`; without `fishAgentFor` (an operator's OMB_FISH_LIVE_AGENT_ID) it is used with any key. `voice` is a GPT-Live voice. */
+/** Live calls: `key` is a key for Live calls only; with `provider` "openai" (the default) a call without one uses `openai.key`, with "azure" it is the Azure resource's key and is required, with "fish" it is not used: Fish Audio calls use the Fish Audio key (`tts.fishKey`), and with "gemini" neither: Gemini calls use the Gemini key (`tts.geminiKey`), with `geminiModel` and `geminiVoice`. `keyFor` says where `key` may go (`liveKeyTarget`): the server sets it when the key is saved and never takes it from a request; absent, the key is from before Azure was offered, so OpenAI's. `azureEndpoint` is the resource URL and `azureDeployment` the gpt-live-1 deployment name. `fishAgentId` is the Fish Audio agent a "fish" call starts, which the harness sets up on the account of the key whose `fishKeyPrint` is `fishAgentFor`; without `fishAgentFor` (an operator's OMB_FISH_LIVE_AGENT_ID) it is used with any key. `voice` is a GPT-Live voice. */
 export const liveConfigSchema = z.object({
   key: z.string().optional(),
   keyFor: z.string().max(300).optional(),
-  provider: z.enum(["openai", "azure", "fish"]).optional(),
+  provider: z.enum(["openai", "azure", "fish", "gemini"]).optional(),
+  geminiModel: z.enum(GEMINI_LIVE_MODELS).optional(),
+  geminiVoice: z.enum(GEMINI_LIVE_VOICES).optional(),
   azureEndpoint: z.string().trim().max(300).optional(),
   azureDeployment: z.string().trim().max(64).optional(),
   fishAgentId: z.string().trim().max(128).optional(),
@@ -21,7 +24,9 @@ export const liveConfigSchema = z.object({
 export interface LiveConfig {
   key?: string;
   keyFor?: string;
-  provider?: "openai" | "azure" | "fish";
+  provider?: "openai" | "azure" | "fish" | "gemini";
+  geminiModel?: GeminiLiveModel;
+  geminiVoice?: (typeof GEMINI_LIVE_VOICES)[number];
   azureEndpoint?: string;
   azureDeployment?: string;
   fishAgentId?: string;
@@ -72,7 +77,9 @@ export function liveConfigWithEnv(live: LiveConfig | undefined, env: NodeJS.Proc
     next.key = envKey;
   }
   const provider = env.OMB_LIVE_PROVIDER?.trim().toLowerCase();
-  if (provider === "openai" || provider === "azure" || provider === "fish") next.provider = provider;
+  if (provider === "openai" || provider === "azure" || provider === "fish" || provider === "gemini") next.provider = provider;
+  const geminiModel = GEMINI_LIVE_MODELS.find((model) => model === env.OMB_GEMINI_LIVE_MODEL?.trim());
+  if (geminiModel) next.geminiModel = geminiModel;
   if (env.OMB_AZURE_OPENAI_LIVE_ENDPOINT !== undefined) next.azureEndpoint = env.OMB_AZURE_OPENAI_LIVE_ENDPOINT.trim();
   if (env.OMB_AZURE_OPENAI_LIVE_DEPLOYMENT !== undefined) next.azureDeployment = env.OMB_AZURE_OPENAI_LIVE_DEPLOYMENT.trim();
   if (env.OMB_FISH_LIVE_AGENT_ID?.trim()) {
@@ -89,6 +96,7 @@ export function liveConfigWithEnv(live: LiveConfig | undefined, env: NodeJS.Proc
 export function liveSettingEnv(live: LiveConfig | undefined): Array<[value: string | undefined, name: string]> {
   return [
     [live?.provider, "OMB_LIVE_PROVIDER"],
+    [live?.geminiModel, "OMB_GEMINI_LIVE_MODEL"],
     [live?.azureEndpoint, "OMB_AZURE_OPENAI_LIVE_ENDPOINT"],
     [live?.azureDeployment, "OMB_AZURE_OPENAI_LIVE_DEPLOYMENT"],
   ];

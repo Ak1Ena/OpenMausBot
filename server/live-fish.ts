@@ -3,7 +3,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken } from "../shared/wire.ts";
 import type { LiveSocket } from "./live-call-controller.ts";
-import { liveInstructions, LiveSessionError, type LiveBot, type LiveEndpoint, type LiveHistoryMessage } from "./live-call.ts";
+import { liveInstructions, liveRecentHistory, LiveSessionError, type LiveBot, type LiveEndpoint, type LiveHistoryMessage } from "./live-call.ts";
 import type { LiveConfig } from "./live-config.ts";
 
 const FISH_BASE = "https://api.fish.audio";
@@ -12,9 +12,6 @@ const END_TIMEOUT_MS = 5_000;
 const SETUP_TIMEOUT_MS = 8_000;
 /** Fish agent ids as the dashboard and `GET /v1/agent/agents` show them. */
 const AGENT_ID = /^[\w-]{1,128}$/;
-const HISTORY_MESSAGES = 8;
-const HISTORY_MESSAGE_CHARS = 600;
-const HISTORY_TOTAL_CHARS = 6_000;
 export const FISH_DELEGATE_TOOL = "delegate";
 /** What a "fish" call reports as its voice: the voice is set on the Fish agent, not per call. */
 export const FISH_AGENT_VOICE = "agent";
@@ -104,26 +101,12 @@ export function fishInstructions(bot: LiveBot, history: LiveHistoryMessage[], { 
     `A user message that starts with ${FISH_UPDATE_PREFIX} is not the user speaking: it is a later result or a status note from your work. Speak it to the user naturally, in the first person, without reading the prefix.`,
     "Do not end the call yourself. When the user asks to hang up, delegate it.",
   ];
-  const recent = recentHistory(history);
+  const recent = liveRecentHistory(history);
   if (recent.length) {
     lines.push("", "The conversation so far, most recent last:");
     for (const message of recent) lines.push(`${message.role === "user" ? "User" : "You"}: ${message.text}`);
   }
   return lines.join("\n");
-}
-
-function recentHistory(history: LiveHistoryMessage[]): LiveHistoryMessage[] {
-  const picked: LiveHistoryMessage[] = [];
-  let total = 0;
-  for (const message of [...history].reverse()) {
-    if (picked.length >= HISTORY_MESSAGES) break;
-    const text = message.text.replace(/\s+/g, " ").trim().slice(0, HISTORY_MESSAGE_CHARS);
-    if (!text) continue;
-    if (total + text.length > HISTORY_TOTAL_CHARS) break;
-    total += text.length;
-    picked.unshift({ role: message.role, text });
-  }
-  return picked;
 }
 
 export interface CreateFishSessionInput {
