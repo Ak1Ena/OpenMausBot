@@ -685,6 +685,7 @@ describe("agents-proxy MCP surface", () => {
       "propose_model",
       "call_user",
       "propose_team_memory",
+      "propose_task",
       "skills_list",
       "skill_manage",
       "mcp_server",

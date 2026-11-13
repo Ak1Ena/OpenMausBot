@@ -816,6 +816,16 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (r.decision === "ring") return { text: "It is ringing the person now. Carry on; they will answer or decline." };
     return { text: String(r.reason ?? r.error ?? "The call was not placed.") + " Carry on in chat instead.", isError: r.error != null };
   }
+  if (name === "propose_task") {
+    const title = String(args.title ?? "").trim();
+    if (!title) return { text: "propose_task needs a title.", isError: true };
+    const r = await api("/api/internal/tasks", {
+      method: "POST",
+      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, title }),
+    });
+    if (r.error || r.ok !== true) return { text: String(r.error ?? "The task was not confirmed."), isError: true };
+    return { text: `Proposed "${title}". It waits on the Tasks board until the person approves it.` };
+  }
   if (member === "session_search") {
     const q = String(args.query ?? "").trim();
     const since = typeof args.since === "string" ? args.since.trim() : "";

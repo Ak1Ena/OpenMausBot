@@ -794,6 +794,11 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "propose_task",
+    description: "Suggest a task for the person's Tasks board; it waits for their approval.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { title: { type: "string", minLength: 1, maxLength: 160 } }, required: ["title"] },
+  },
+  {
     name: "skills_list",
     description:
       "List this bot's skills (enabled and disabled) and any staged skill writes still waiting for the user's decision; pass query to find enabled skills for a task. Use this before skill_manage to avoid duplicate names. Listing does not enable anything.",
