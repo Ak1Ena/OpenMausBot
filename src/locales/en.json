@@ -10691,5 +10691,5 @@
   "notes.empty.title": "No notes yet",
   "notes.empty.body": "Write notes here and every bot can read them. Bots can't edit them.",
   "notes.loadFailed": "Couldn't load your notes.",
-  "activity.tool.team.proposeTask": "Propose a task"
+  "activity.tool.team.proposeTask": "Propose task"
 }
