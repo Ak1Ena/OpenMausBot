@@ -2,11 +2,12 @@ import { useState } from "react";
 
 import { t } from "@/lib/i18n";
 import { api, useStore } from "@/state/store";
+import { DEFAULT_GEMINI_LIVE_MODEL, DEFAULT_GEMINI_LIVE_VOICE, GEMINI_LIVE_MODELS, GEMINI_LIVE_VOICES } from "../../shared/live-call-wire";
 import type { LiveProvider, LiveSettings } from "../../shared/wire";
 import { Select } from "./Select";
 import { KEY_FIELD } from "./keys/KeyRow";
 
-type ProviderPatch = Partial<Pick<LiveSettings, "provider" | "azureEndpoint" | "azureDeployment">>;
+type ProviderPatch = Partial<Pick<LiveSettings, "provider" | "azureEndpoint" | "azureDeployment" | "geminiModel" | "geminiVoice">>;
 
 const FIELD = KEY_FIELD;
 
@@ -50,6 +51,7 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
           <option value="openai">{t("call.live.provider.openai")}</option>
           <option value="azure">{t("call.live.provider.azure")}</option>
           <option value="fish">{t("call.live.provider.fish")}</option>
+          <option value="gemini">{t("call.live.provider.gemini")}</option>
         </Select>
       </label>
       {provider === "azure" && (
@@ -96,6 +98,25 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
             </button>
           )}
         </form>
+      )}
+      {provider === "gemini" && (
+        <>
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium leading-[18px] text-ink">{t("call.live.geminiModel")}</span>
+            <Select size="sm" value={live.geminiModel ?? DEFAULT_GEMINI_LIVE_MODEL} disabled={saving || locked}
+              onChange={(event) => void save({ geminiModel: event.target.value as (typeof GEMINI_LIVE_MODELS)[number] })}>
+              {GEMINI_LIVE_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}
+            </Select>
+          </label>
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium leading-[18px] text-ink">{t("call.live.geminiVoice")}</span>
+            <Select size="sm" value={live.geminiVoice ?? DEFAULT_GEMINI_LIVE_VOICE} disabled={saving || locked}
+              onChange={(event) => void save({ geminiVoice: event.target.value })}>
+              {GEMINI_LIVE_VOICES.map((voice) => <option key={voice} value={voice}>{voice}</option>)}
+            </Select>
+          </label>
+          <div className="text-[12px] leading-4 text-ink-secondary">{t("call.live.geminiHint")}</div>
+        </>
       )}
       {provider === "fish" && <div className="text-[12px] leading-4 text-ink-secondary">{t("call.live.fishHint")}</div>}
       {error && <div className="text-[12px] text-danger">{error}</div>}

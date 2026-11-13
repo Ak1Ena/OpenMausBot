@@ -12,7 +12,8 @@ export const CALL_MODES: ReadonlyArray<{ id: CallMode; label: LocaleKey }> = [
   { id: "live", label: "call.mode.live" },
 ];
 
-export function liveDisclosure({ cloudHome = false, azure = false, fish = false }: { cloudHome?: boolean; azure?: boolean; fish?: boolean } = {}): string {
+export function liveDisclosure({ cloudHome = false, azure = false, fish = false, gemini = false }: { cloudHome?: boolean; azure?: boolean; fish?: boolean; gemini?: boolean } = {}): string {
+  if (gemini) return t(cloudHome ? "call.live.disclosureGeminiCloud" : "call.live.disclosureGemini");
   if (azure) return t(cloudHome ? "call.live.disclosureAzureCloud" : "call.live.disclosureAzure");
   if (fish) return t(cloudHome ? "call.live.disclosureFishCloud" : "call.live.disclosureFish");
   return t(cloudHome ? "call.live.disclosureCloud" : "call.live.disclosure");
@@ -25,6 +26,9 @@ export function liveKeyCopy(provider: LiveProvider | undefined) {
   }
   if (provider === "fish") {
     return { title: "call.live.fishKeyTitle", explain: "call.live.fishKeyExplain", field: "call.live.fishKeyField", key: "call.live.fishKey", missing: "call.live.fishNeedsKey", needs: "call.live.needsFish", cost: "call.live.fishCost" } as const;
+  }
+  if (provider === "gemini") {
+    return { title: "call.live.geminiKeyTitle", explain: "call.live.geminiKeyExplain", field: "call.live.geminiKeyField", key: "call.live.geminiKey", missing: "call.live.geminiNeedsKey", needs: "call.live.needsGemini", cost: "call.live.geminiCost" } as const;
   }
   return { title: "call.live.keyTitle", explain: "call.live.keyExplain", field: "call.live.keyField", key: "call.live.key", missing: "call.live.needsKey", needs: "call.live.needsKey", cost: "call.live.cost" } as const;
 }
