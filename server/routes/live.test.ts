@@ -59,6 +59,9 @@ function deps(overrides: Partial<LiveRouteDeps> = {}): LiveRouteDeps & { saved: 
     resolveTarget: (botId, threadId) => (botId === "bot1" && (threadId ?? "t1") === "t1" ? { botId, botName: "Ada", threadId: threadId ?? "t1" } : null),
     settings: () => ({ configured: true, voice: "marin", readTypedReplies: true, idleMinutes: 5 }),
     fishRelay: () => null,
+    geminiRelay: () => null,
+    upgrades: { route: () => undefined, pending: () => undefined },
+    live: () => true,
     saveSettings: vi.fn(async (patch: SettingsPatch): Promise<LiveSettings> => {
       saved.push(patch);
       return { configured: true, voice: "marin", readTypedReplies: true, idleMinutes: 5, ...patch };

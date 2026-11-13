@@ -634,7 +634,7 @@ import { createSetupImportRoutes } from "./routes/setup-import.ts";
 import { createComputerRoutes } from "./routes/computers.ts";
 import { createStatusRoutes } from "./routes/status.ts";
 import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/antigravity-temp.ts";
-import { createLiveRoutes } from "./routes/live.ts";
+import { createLiveRoutes } from "./routes/live.ts"; import { createIncomingCallRoutes } from "./routes/incoming-calls.ts"; import { callPolicyFrom, IncomingCalls } from "./incoming-calls.ts";
 import { createNotificationRoutes, notificationListedFor } from "./routes/notifications.ts";
 import { createTodayRoutes } from "./routes/today.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts";
 import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
@@ -12503,6 +12503,9 @@ ROUTES.push(createLiveRoutes({
   },
   settings: () => liveSettingsFor(cfg),
   fishRelay: liveWiring.fishRelay,
+  geminiRelay: liveWiring.geminiRelay,
+  upgrades,
+  live: (auth) => auth.kind === "loopback" || sessions.isLive(auth.session.id),
   saveSettings: async (patch) => {
     if (providerConfigBusy) throw Object.assign(new Error("Settings are already being updated. Try again in a moment."), { status: 409 });
     saveLiveSettings(cfg, patch);
@@ -12510,6 +12513,22 @@ ROUTES.push(createLiveRoutes({
     broadcast({ kind: "config", ...configStatus() });
     return liveSettingsFor(cfg);
   },
+}));
+
+const incomingCalls = new IncomingCalls({
+  policy: () => callPolicyFrom(cfg.botCalls),
+  target: (botId, threadId) => {
+    const bot = store.bot(botId);
+    if (!bot) return null;
+    const target = threadId ?? bot.threadId;
+    return store.botByThread(target)?.id === bot.id ? { botName: bot.name, threadId: target } : null;
+  },
+  broadcast: (call) => broadcast({ kind: "call.incoming", call }, { adminOnly: true }),
+});
+ROUTES.push(createIncomingCallRoutes({
+  calls: incomingCalls,
+  policy: () => callPolicyFrom(cfg.botCalls),
+  savePolicy: (patch) => { saveConfig({ botCalls: patch as NonNullable<typeof cfg.botCalls> }); Object.assign(cfg, loadConfig()); return callPolicyFrom(cfg.botCalls); },
 }));
 
 const toolResults = new ToolResults();
