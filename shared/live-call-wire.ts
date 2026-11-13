@@ -47,11 +47,24 @@ export interface LiveCallRecord {
 
 /** Who runs a Live call's voice session: OpenAI itself, a GPT-Live deployment on the user's own Azure OpenAI / Foundry
  * resource, or a Fish Audio Live 3 agent the harness sets up on the person's Fish Audio account, whose session the client joins with Fish's SDK. */
-export type LiveProvider = "openai" | "azure" | "fish";
+export type LiveProvider = "openai" | "azure" | "fish" | "gemini";
+
+/** Gemini Live models a call may use; the first is the default. */
+export const GEMINI_LIVE_MODELS = ["gemini-3.8-live", "gemini-3.1-flash-live-preview"] as const;
+export type GeminiLiveModel = typeof GEMINI_LIVE_MODELS[number];
+export const DEFAULT_GEMINI_LIVE_MODEL: GeminiLiveModel = "gemini-3.8-live";
+export const DEFAULT_GEMINI_LIVE_VOICE = "Kore";
+/** The built-in Gemini voices a call may use, as Gemini names them. */
+export const GEMINI_LIVE_VOICES = [
+  "Kore", "Puck", "Charon", "Zephyr", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus",
+  "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar",
+  "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
+] as const;
 
 /** `live`: the key saved for Live calls only; `openai`: the OpenAI API key from Settings → API keys, used when there is no `live` key;
- * `fishAudio`: the Fish Audio key from Settings → API keys, the only key a Fish Audio call uses. */
-export type LiveKeySource = "live" | "openai" | "fishAudio";
+ * `fishAudio`: the Fish Audio key from Settings → API keys, the only key a Fish Audio call uses; `gemini`: the Gemini key from
+ * Settings → API keys, the only key a Gemini call uses. */
+export type LiveKeySource = "live" | "openai" | "fishAudio" | "gemini";
 
 /** Non-secret Live settings, as GET /api/config and PATCH /api/live/settings report them. */
 export interface LiveSettings {
@@ -64,7 +77,12 @@ export interface LiveSettings {
   azureEndpoint?: string;
   /** The Azure deployment of gpt-live-1; empty means "gpt-live-1". */
   azureDeployment?: string;
+  /** A GPT-Live voice; on a "gemini" call, `geminiVoice` is used instead. */
   voice: string;
+  /** Present with provider "gemini". Absent means DEFAULT_GEMINI_LIVE_MODEL. */
+  geminiModel?: GeminiLiveModel;
+  /** Present with provider "gemini". Absent means DEFAULT_GEMINI_LIVE_VOICE. */
+  geminiVoice?: string;
   readTypedReplies: boolean;
   idleMinutes: number;
 }
@@ -102,3 +120,28 @@ export type LiveFishRelayEvent =
 export type LiveFishRelayCommand =
   | { type: "append"; kind: "instructions" | "thinking" | "commentary"; content: string; delegationId: string | null }
   | { type: "close" };
+
+/** A "gemini" call's transport, answered only to the client that started the call. The Gemini key stays on the harness, which
+ * holds the Gemini session: the client opens a WebSocket to `path` on the harness (same origin, same sign-in) and presents
+ * `token` as its first frame, then streams microphone audio and plays the harness's audio frames back. */
+export interface LiveGeminiTransport {
+  type: "gemini";
+  /** Path of the call's WebSocket, e.g. `/api/live/gemini/<sessionId>`. */
+  path: string;
+  token: string;
+  /** PCM16 mono sample rate the client sends. */
+  inputRate: 16000;
+  /** PCM16 mono sample rate of the audio frames the client plays. */
+  outputRate: 24000;
+}
+
+/** Frames of a "gemini" call's WebSocket. Audio is base64 PCM16 little-endian. The first client frame must be `hello`. */
+export type LiveGeminiClientFrame =
+  | { type: "hello"; token: string }
+  | { type: "audio"; data: string }
+  | { type: "end" };
+export type LiveGeminiServerFrame =
+  | { type: "ready" }
+  | { type: "audio"; data: string }
+  | { type: "interrupted" }
+  | { type: "closed"; reason: string };
