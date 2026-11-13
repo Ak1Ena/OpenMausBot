@@ -117,6 +117,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   propose_model: "activity.tool.team.proposeModel",
   propose_profile: "activity.tool.team.proposeProfile",
   propose_team_memory: "activity.tool.team.proposeTeamMemory",
+  call_user: "activity.tool.team.callUser",
   propose_team_setup: "activity.tool.team.proposeTeamSetup",
   check_app_hosting: "activity.tool.team.checkAppHosting",
   publish_app: "activity.tool.team.publishApp",
