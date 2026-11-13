@@ -1,10 +1,11 @@
 // Its data channel may only send session.close; everything else about the call runs on the harness.
 import { useSyncExternalStore } from "react";
-import type { LiveCallState, LiveEndReason, LiveFishTransport, LiveProvider } from "../../shared/wire";
+import type { LiveCallState, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../../shared/wire";
 import { api, ApiError } from "@/state/store";
 import { openExternalLink } from "./app-links";
 import { endCall, startCall } from "./call";
 import { desktopCapabilitiesNow } from "./desktop";
+import { GeminiCall } from "./live-call-gemini";
 import { FishCall, isFishMicDenied, startFishAgentSession, type FishSessionStarter } from "./live-call-fish";
 import { t } from "./i18n";
 
@@ -101,6 +102,8 @@ let peer: RTCPeerConnection | null = null;
 let channel: RTCDataChannel | null = null;
 let fishCall: FishCall | null = null;
 let fishConnected = false;
+let geminiCall: GeminiCall | null = null;
+let geminiConnected = false;
 let heardTimer: ReturnType<typeof setTimeout> | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -194,6 +197,7 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
   startCall(target.botId);
   try {
     if (target.provider === "fish") return await startFishCall(target, mine);
+    if (target.provider === "gemini") return await startGeminiCall(target, mine);
     const stream = await deps.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
     microphone = stream;
@@ -320,6 +324,52 @@ async function startFishCall(target: { botId: string; threadId: string }, mine: 
   }
 }
 
+/** The microphone and the harness's audio socket; the Gemini key never reaches the page. */
+async function startGeminiCall(target: { botId: string; threadId: string }, mine: number): Promise<void> {
+  const stream = await deps.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  if (mine !== generation) return void stream.getTracks().forEach((track) => track.stop());
+  microphone = stream;
+  const result = await deps.request<{ call: LiveCallState; transport?: LiveGeminiTransport | { type: "webrtc" }; gemini?: LiveGeminiTransport }>("/api/live/session", {
+    method: "POST",
+    body: JSON.stringify({ botId: target.botId, threadId: target.threadId, client: liveClient(deps.capabilities()) }),
+    timeoutMs: 35_000,
+  });
+  if (mine !== generation) {
+    void endOnServer(result.call.callId);
+    return;
+  }
+  const seen = serverCall;
+  set({ callId: result.call.callId });
+  // The route is meant to answer `transport: { type: "gemini", ... }`, like Fish; a bare `gemini` field is read too.
+  const transport = result.gemini ?? (result.transport?.type === "gemini" ? result.transport : undefined);
+  if (!transport) throw new Error(t("call.live.dropped"));
+  applyServerCall(result.call);
+  if (seen?.callId === result.call.callId) applyServerCall(seen);
+  if (mine !== generation) return;
+  const call = new GeminiCall(transport, {
+    connected: () => {
+      if (mine !== generation) return;
+      geminiConnected = true;
+      stopConnectWait();
+      goLiveWhenReady();
+    },
+    ended: () => {
+      if (mine !== generation) return;
+      if (state.callId) void endOnServer(state.callId);
+      onSessionClosed();
+    },
+  });
+  geminiCall = call;
+  await call.start(stream);
+  if (mine !== generation) return;
+  if (state.muted) call.setMuted(true);
+  if (!geminiConnected) {
+    connectTimer = setTimeout(() => {
+      if (mine === generation) void dropped(t("call.live.droppedNoAudio"));
+    }, MEDIA_CONNECT_TIMEOUT_MS);
+  }
+}
+
 export async function hangUpLiveCall(): Promise<void> {
   const { callId, phase } = state;
   if (phase === "idle" || phase === "ended" || phase === "failed") return dismissLiveNotice();
@@ -337,6 +387,7 @@ export async function hangUpLiveCall(): Promise<void> {
 export function setLiveMuted(muted: boolean): void {
   for (const track of microphone?.getAudioTracks() ?? []) track.enabled = !muted;
   fishCall?.setMuted(muted);
+  geminiCall?.setMuted(muted);
   set({ muted });
 }
 
@@ -429,7 +480,7 @@ function applyServerCall(call: LiveCallState | null) {
 }
 
 function goLiveWhenReady() {
-  if (state.phase !== "starting" || !serverAttached || (channel?.readyState !== "open" && !fishConnected)) return;
+  if (state.phase !== "starting" || !serverAttached || (channel?.readyState !== "open" && !fishConnected && !geminiConnected)) return;
   set({ phase: "live", startedAt: Date.now() });
 }
 
@@ -532,6 +583,9 @@ function stopCapturing() {
   fishCall?.close();
   fishCall = null;
   fishConnected = false;
+  geminiCall?.close();
+  geminiCall = null;
+  geminiConnected = false;
 }
 
 function release() {

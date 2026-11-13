@@ -216,13 +216,16 @@ export function keyEntry(id: KeyId): KeyEntry {
   return entry;
 }
 
-/** With Azure OpenAI or Fish Audio chosen for Live calls, the row for their key is about that service: required, and no OpenAI
+/** With Gemini, Azure OpenAI or Fish Audio chosen for Live calls, the row for their key is about that service: required, and no OpenAI
  * key. With Fish Audio it is the Fish Audio key itself, which Fish voices use too. */
 export function shownKeyEntry(id: KeyId, config: ConfigStatus | null | undefined): KeyEntry {
   const entry = keyEntry(id);
   const provider = config?.live?.provider;
-  if (id !== "liveKey" || (provider !== "azure" && provider !== "fish") || !entry.target) return entry;
+  if (id !== "liveKey" || (provider !== "azure" && provider !== "fish" && provider !== "gemini") || !entry.target) return entry;
   const { shape: _openAiShape, ...target } = entry.target;
+  if (provider === "gemini") {
+    return { ...entry, name: "Gemini", labelKey: "keys.label.geminiTts", purposeKey: "keys.purpose.liveKeyGemini", target: keyEntry("geminiTts").target };
+  }
   if (provider === "fish") {
     return { ...entry, name: "Fish Audio", labelKey: "keys.label.fishAudio", purposeKey: "keys.purpose.liveKeyFish", target: keyEntry("fishAudio").target };
   }
@@ -242,7 +245,7 @@ export function savedState(entry: KeyEntry, config: ConfigStatus | null | undefi
 /** With Azure or Fish Audio chosen, Live calls do not use the OpenAI key the Live calls row points at, so that row is hidden. */
 export function keyHidden(id: KeyId, config: ConfigStatus | null | undefined): boolean {
   const provider = config?.live?.provider;
-  return id === "liveCalls" && (provider === "azure" || provider === "fish");
+  return id === "liveCalls" && (provider === "azure" || provider === "fish" || provider === "gemini");
 }
 
 /** With `config`, the row is matched as shown: the Live key row by the provider Live calls use. */
