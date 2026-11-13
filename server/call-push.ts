@@ -60,7 +60,7 @@ export class CallPush {
     this.vapidPath = join(options.dir, "call-push-vapid.json");
     this.subsPath = join(options.dir, "call-push-subscriptions.json");
     this.send = options.send ?? ((sub, body, opts) => webpush.sendNotification(sub, body, opts));
-    this.subject = options.subject ?? "mailto:push@openmausbot.invalid";
+    this.subject = options.subject ?? "https://github.com/Ak1Ena/OpenMausBot";
     this.log = options.log ?? (() => {});
   }
 
@@ -68,7 +68,7 @@ export class CallPush {
     if (this.vapid) return this.vapid;
     if (existsSync(this.vapidPath)) {
       const parsed = vapidSchema.safeParse(JSON.parse(readFileSync(this.vapidPath, "utf8")));
-      if (parsed.success) return (this.vapid = parsed.data);
+      if (parsed.success) return (this.vapid = { ...parsed.data, subject: this.subject }); // the current subject wins over one saved earlier
     }
     const fresh = webpush.generateVAPIDKeys();
     this.vapid = { ...fresh, subject: this.subject };

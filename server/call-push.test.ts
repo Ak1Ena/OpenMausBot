@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +34,18 @@ describe("call push", () => {
     expect(key.length).toBeGreaterThan(40);
     expect(statSync(join(dir, "call-push-vapid.json")).mode & 0o777).toBe(0o600);
     expect(new CallPush({ dir }).publicKey()).toBe(key);
+  });
+
+  it("signs with the project URL as the VAPID subject, even over a subject saved earlier", async () => {
+    const send = vi.fn<PushSender>().mockResolvedValue({});
+    const { push, dir } = setup(send);
+    push.publicKey();
+    const file = join(dir, "call-push-vapid.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), subject: "mailto:old@example.invalid" }));
+    const fresh = new CallPush({ dir, send });
+    fresh.subscribe(sub(1));
+    await fresh.test();
+    expect(send.mock.calls[0]![2].vapidDetails.subject).toBe("https://github.com/Ak1Ena/OpenMausBot");
   });
 
   it("subscribes a device once and unsubscribes it", () => {
