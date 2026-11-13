@@ -1,5 +1,5 @@
 // The Tasks board and the person's shared notes. Bots may propose a task; only the person approves it and writes notes.
-import { readFileSync } from "node:fs";
+import { copyFileSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
@@ -8,6 +8,8 @@ import { NOTE_BODY_MAX, NOTE_TITLE_MAX, TASK_STATUSES, TASK_TITLE_MAX, type Note
 
 export const TASKS_MAX = 500;
 export const NOTES_MAX = 100;
+/** Bots share this many unapproved suggestions, so they cannot crowd the person out of the board. */
+export const PROPOSED_MAX = 25;
 export const NOTES_PROMPT_MAX_BYTES = 8_000;
 
 const fileSchema = z.object({
@@ -40,7 +42,10 @@ export class TasksNotes {
       this.tasks = parsed.tasks;
       this.notes = parsed.notes;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`tasks-notes: ignoring unreadable ${file}`);
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn(`tasks-notes: ignoring unreadable ${file}`);
+        try { copyFileSync(file, `${file}.unreadable`); } catch { /* best effort: the next save replaces the file */ }
+      }
     }
   }
 
@@ -57,8 +62,15 @@ export class TasksNotes {
     const title = line(input.title, TASK_TITLE_MAX);
     if (!title) throw new TasksNotesError(400, "A task needs a title.");
     if (this.tasks.length >= TASKS_MAX) throw new TasksNotesError(409, "The board is full; remove finished tasks first.");
+    const masked = redactSecretsInText(title);
+    if (input.status === "proposed") {
+      const waiting = this.tasks.filter((one) => one.status === "proposed");
+      const same = waiting.find((one) => one.title === masked);
+      if (same) return structuredClone(same);
+      if (waiting.length >= PROPOSED_MAX) throw new TasksNotesError(409, "Too many suggestions are waiting for the person; wait for them to approve or remove some.");
+    }
     const now = Date.now();
-    const task: TaskItem = { id: newId(), title: redactSecretsInText(title), status: input.status ?? "todo", ...(input.botId ? { botId: input.botId } : {}), ...(input.threadId ? { threadId: input.threadId } : {}), createdAt: now, updatedAt: now };
+    const task: TaskItem = { id: newId(), title: masked, status: input.status ?? "todo", ...(input.botId ? { botId: input.botId } : {}), ...(input.threadId ? { threadId: input.threadId } : {}), createdAt: now, updatedAt: now };
     this.tasks.unshift(task);
     this.save();
     return structuredClone(task);
@@ -127,14 +139,15 @@ export class TasksNotes {
     this.save();
   }
 
-  /** What every bot is shown: the person's notes, newest first, cut at a byte budget. */
+  /** What every bot is shown: the person's notes, newest first, those that fit a byte budget. */
   systemPrompt(): string {
     const shown: Array<{ title: string; body: string }> = [];
     let bytes = 0;
     for (const note of this.notes) {
       const entry = { title: note.title, body: note.body };
-      bytes += Buffer.byteLength(JSON.stringify(entry));
-      if (bytes > NOTES_PROMPT_MAX_BYTES) break;
+      const size = Buffer.byteLength(JSON.stringify(entry));
+      if (bytes + size > NOTES_PROMPT_MAX_BYTES) continue;
+      bytes += size;
       shown.push(entry);
     }
     if (!shown.length) return "";

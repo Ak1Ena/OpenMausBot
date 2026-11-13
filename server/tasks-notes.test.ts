@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -6,7 +6,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { json, readBody } from "./harness/http.ts";
 import { createTasksNotesRoutes } from "./routes/tasks-notes.ts";
-import { TasksNotes, TasksNotesError } from "./tasks-notes.ts";
+import { PROPOSED_MAX, TasksNotes, TasksNotesError } from "./tasks-notes.ts";
 
 const dirs: string[] = [];
 const fresh = () => { const dir = mkdtempSync(join(tmpdir(), "tasks-notes-")); dirs.push(dir); return join(dir, "tasks-notes.json"); };
@@ -78,4 +78,24 @@ it("serves the board over HTTP and answers 404 for an unknown task", async () =>
   } finally {
     server.close();
   }
+});
+
+it("caps and dedupes bot suggestions so they cannot fill the board", () => {
+  const store = new TasksNotes(fresh());
+  const first = store.addTask({ title: "Same", status: "proposed" });
+  expect(store.addTask({ title: "Same", status: "proposed" }).id).toBe(first.id);
+  for (let i = 1; i < PROPOSED_MAX; i++) store.addTask({ title: `Idea ${i}`, status: "proposed" });
+  expect(() => store.addTask({ title: "One more", status: "proposed" })).toThrow(TasksNotesError);
+  expect(store.addTask({ title: "Mine" }).status).toBe("todo");
+});
+
+it("keeps smaller notes in the prompt when one note is too big, and keeps a damaged file aside", () => {
+  const file = fresh();
+  const store = new TasksNotes(file);
+  store.addNote({ title: "Small", body: "keep me" });
+  store.addNote({ title: "Huge", body: "y".repeat(9_000) });
+  expect(store.systemPrompt()).toContain("keep me");
+  writeFileSync(file, "{bad");
+  new TasksNotes(file);
+  expect(readFileSync(`${file}.unreadable`, "utf8")).toBe("{bad");
 });
