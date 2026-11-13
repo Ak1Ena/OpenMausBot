@@ -629,7 +629,7 @@ import { createSetupImportRoutes } from "./routes/setup-import.ts";
 import { createComputerRoutes } from "./routes/computers.ts";
 import { createStatusRoutes } from "./routes/status.ts";
 import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/antigravity-temp.ts";
-import { createLiveRoutes } from "./routes/live.ts"; import { createIncomingCallRoutes } from "./routes/incoming-calls.ts"; import { callPolicyFrom, IncomingCalls } from "./incoming-calls.ts";
+import { createLiveRoutes } from "./routes/live.ts"; import { createIncomingCallRoutes } from "./routes/incoming-calls.ts"; import { callPolicyFrom, IncomingCalls } from "./incoming-calls.ts"; import { CallPush } from "./call-push.ts"; import { createCallPushRoutes } from "./routes/call-push.ts";
 import { createNotificationRoutes, notificationListedFor } from "./routes/notifications.ts";
 import { createTodayRoutes } from "./routes/today.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts";
 import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createPrivateRecords } from "./host/private-records.ts"; import { createPublishedApps } from "./host/published-apps.ts"; import { savedNetlifyToken } from "./host/netlify-sites.ts"; import { createIncludedHosting } from "./host/included-hosting.ts"; import { createAppPublisher } from "./host/app-publisher.ts"; import { createPublishedAppsRoutes } from "./routes/published-apps.ts";
@@ -12546,6 +12546,7 @@ ROUTES.push(createLiveRoutes({
   },
 }));
 
+const callPush = new CallPush({ dir: DATA_DIR, log: (m) => console.warn(m) });
 const incomingCalls = new IncomingCalls({
   policy: () => callPolicyFrom(cfg.botCalls),
   target: (botId, threadId) => {
@@ -12554,8 +12555,12 @@ const incomingCalls = new IncomingCalls({
     const target = threadId ?? bot.threadId;
     return store.botByThread(target)?.id === bot.id ? { botName: bot.name, threadId: target } : null;
   },
-  broadcast: (call) => broadcast({ kind: "call.incoming", call }, { adminOnly: true }),
+  broadcast: (call) => {
+    broadcast({ kind: "call.incoming", call }, { adminOnly: true });
+    callPush.notifyRing(call, store.bot(call.botId)?.name ?? "A bot");
+  },
 });
+ROUTES.push(createCallPushRoutes({ push: callPush }));
 ROUTES.push(createIncomingCallRoutes({
   calls: incomingCalls,
   policy: () => callPolicyFrom(cfg.botCalls),
