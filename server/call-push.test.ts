@@ -3,14 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CALL_POLICY, type CallPolicy } from "../shared/call-policy.ts";
-import { CallPush, type PushSender, type PushSubscriptionInput } from "./call-push.ts";
+import { CallPush, isPushHost, pushSubscriptionSchema, type PushSender, type PushSubscriptionInput } from "./call-push.ts";
 import { IncomingCalls } from "./incoming-calls.ts";
 import { createCallPushRoutes } from "./routes/call-push.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-const sub = (n: number): PushSubscriptionInput => ({ endpoint: `https://push.example/send/${n}`, keys: { p256dh: `p256dh-key-${n}-abcdefgh`, auth: `auth-key-${n}-abcdefgh` } });
+const sub = (n: number): PushSubscriptionInput => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: `p256dh-key-${n}-abcdefgh`, auth: `auth-key-${n}-abcdefgh` } });
 const noon = Date.parse("2026-11-14T12:00:00Z");
 
 function setup(send: PushSender, policy: Partial<CallPolicy> = { allowedBotIds: ["chief"] }) {
@@ -134,3 +134,38 @@ describe("call push routes", () => {
     expect((await hit("GET", "/api/calls/push/key", undefined, ["read"])).status).toBe(403);
   });
 });
+
+describe("push hosts", () => {
+  it("accepts the browsers' push services and nothing else", () => {
+    for (const ok of ["https://fcm.googleapis.com/fcm/send/x", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://db5.notify.windows.com/?token=x", "https://web.push.apple.com/x", "https://api.push.apple.com/3/device/x"]) {
+      expect(isPushHost(ok), ok).toBe(true);
+    }
+    for (const bad of ["http://fcm.googleapis.com/x", "https://127.0.0.1/x", "https://169.254.169.254/latest", "https://localhost:8799/x", "https://fcm.googleapis.com.evil.example/x", "https://evilpush.services.mozilla.com/x", "https://x.notify.windows.com.evil.example/", "https://user@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x", "https://push.example/send/1", "not a url"]) {
+      expect(isPushHost(bad), bad).toBe(false);
+    }
+    expect(pushSubscriptionSchema.safeParse({ endpoint: "https://169.254.169.254/x", keys: { p256dh: "p256dh-key-abcdefgh", auth: "auth-key-abcdefgh" } }).success).toBe(false);
+  });
+
+  it("sends with a timeout", async () => {
+    const send = vi.fn<PushSender>().mockResolvedValue({});
+    const { push } = setup(send);
+    push.subscribe(sub(1));
+    await push.test();
+    expect(send.mock.calls[0]![2].timeout).toBe(10_000);
+  });
+
+  it("keeps a .bak and makes a new key for a VAPID file that is corrupt or the wrong shape", () => {
+    for (const content of ["{not json", JSON.stringify({ publicKey: "x" })]) {
+      const { dir } = setup(vi.fn());
+      const file = join(dir, "call-push-vapid.json");
+      writeFileSync(file, content);
+      const log = vi.fn();
+      const key = new CallPush({ dir, log }).publicKey();
+      expect(key.length).toBeGreaterThan(40);
+      expect(readFileSync(`${file}.bak`, "utf8")).toBe(content);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(readFileSync(file, "utf8")).publicKey).toBe(key);
+    }
+  });
+});
+

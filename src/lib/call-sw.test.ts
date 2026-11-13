@@ -10,12 +10,13 @@ function worker() {
   const windows: Array<{ focus: () => unknown; postMessage: (m: unknown) => void }> = [];
   const self = {
     addEventListener: (type: string, fn: Listener) => { listeners[type] = fn; },
+    location: { origin: "https://app.example" },
     skipWaiting: () => undefined,
     clients: { claim: () => undefined, matchAll: async () => windows, openWindow: vi.fn(async () => null) },
     registration: { showNotification: async (title: string, options: Record<string, unknown>) => { shown.push({ title, options }); } },
   };
   const fetchMock = vi.fn(async () => ({}));
-  runInNewContext(readFileSync(new URL("../../public/call-sw.js", import.meta.url), "utf8"), { self, fetch: fetchMock, Date, encodeURIComponent, String, Promise });
+  runInNewContext(readFileSync(new URL("../../public/call-sw.js", import.meta.url), "utf8"), { self, fetch: fetchMock, URL, Date, encodeURIComponent, String, Promise });
   const waits: Promise<unknown>[] = [];
   const dispatch = async (type: string, event: Record<string, unknown>) => {
     listeners[type]!({ ...event, waitUntil: (p: Promise<unknown>) => waits.push(p) });
@@ -63,6 +64,17 @@ describe("call service worker", () => {
     expect(close).toHaveBeenCalled();
     expect(w.fetchMock).toHaveBeenCalledWith("/api/calls/incoming/c1/decline", { method: "POST", credentials: "same-origin" });
     expect(w.self.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("opens the app's own page instead of a link to another site", async () => {
+    for (const url of ["https://evil.example/x", "//evil.example/x", "javascript:alert(1)"]) {
+      const w = worker();
+      await w.dispatch("notificationclick", { action: "", notification: { close: vi.fn(), data: { type: "call.incoming", callId: "c1", url } } });
+      expect(w.self.clients.openWindow, url).toHaveBeenCalledWith("/");
+    }
+    const same = worker();
+    await same.dispatch("notificationclick", { action: "", notification: { close: vi.fn(), data: { type: "call.incoming", callId: "c1", url: "https://app.example/?incomingCall=c1" } } });
+    expect(same.self.clients.openWindow).toHaveBeenCalledWith("https://app.example/?incomingCall=c1");
   });
 
   it("a tap opens the deep link when no window is open, and focuses the window when one is", async () => {

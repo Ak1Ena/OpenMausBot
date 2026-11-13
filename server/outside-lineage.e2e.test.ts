@@ -619,6 +619,29 @@ describe("a desktop", () => {
     for (const file of [release, dump]) rmSync(file, { force: true });
   }, hostTimeout(120_000));
 
+  it("lets a webhook's turn neither ring the person nor propose a task, but a conversation of their own may", async () => {
+    const local = fx.local;
+    const bot = (await local("POST", "/api/bots", { name: "Desk caller" })).body.bot;
+    const hook = (await local("POST", "/api/webhooks", { name: "Desk call hook", prompt: "Handle the event.", botId: bot.id })).body;
+    const port = Number(new URL(fx.desktopBase).port) + 1;
+    expect((await fetch(`http://127.0.0.1:${port}/hooks/${hook.webhook.endpointId}/${encodeURIComponent(hook.credential.secret)}`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": randomBytes(6).toString("hex") }, body: JSON.stringify({ text: "marker-desk-call ring me now, urgent" }) })).status).toBe(202);
+    await turnWith("marker-desk-call");
+    const thread = ((await local("GET", "/api/routines")).body.runs as any[]).find((run) => run.webhookId === hook.webhook.id).threadId as string;
+    const post = async (threadId: string, path: string, body: object) => {
+      const minted = await (await fetch(`${fx.desktopBase}/api/testing/internal-capability`, { method: "POST", headers: { "content-type": "application/json", "x-openmausbot-test-capability": KEY }, body: JSON.stringify({ botId: bot.id, threadId }) })).json() as any;
+      const response = await fetch(`${fx.desktopBase}${path}?fromBotId=${bot.id}`, { method: "POST", headers: { authorization: `Bearer ${minted.token}`, "content-type": "application/json" }, body: JSON.stringify({ fromBotId: bot.id, fromThreadId: threadId, ...body }) });
+      return { status: response.status, body: await response.json() as any };
+    };
+    expect(await post(thread, "/api/internal/calls", { reason: "Urgent!", urgent: true })).toMatchObject({ status: 403, body: { error: OUTSIDE_REFUSAL } });
+    expect(await post(thread, "/api/internal/tasks", { title: "From a webhook" })).toMatchObject({ status: 403, body: { error: OUTSIDE_REFUSAL } });
+    // The person's own chat is not fenced: calls are off by default (a decision, not a refusal), and a task is proposed.
+    expect(await post(bot.threadId, "/api/internal/calls", { reason: "Hello" })).toMatchObject({ status: 200, body: { decision: "blocked" } });
+    expect((await post(bot.threadId, "/api/internal/tasks", { title: "From the chat" })).status).toBe(201);
+    writeFileSync(release, "");
+    await sleep(1_500);
+    for (const file of [release, dump]) rmSync(file, { force: true });
+  }, hostTimeout(120_000));
+
   it("brings no level down from a webhook's Chief: the teammate keeps its own", async () => {
     const local = fx.local;
     const chief = (await local("POST", "/api/bots", { name: "Desk chief" })).body.bot;

@@ -62,12 +62,21 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 /** Focus a window that is open and tell it which call to show; otherwise open the deep link. */
+function sameOrigin(url) {
+  try {
+    return new URL(url, self.location.origin).origin === self.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 async function openApp(url, callId) {
+  const target = url && sameOrigin(url) ? url : "/";
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const open = windows.find((client) => "focus" in client);
   if (open) {
     if (callId) open.postMessage({ type: "call.open", callId });
     return open.focus();
   }
-  return self.clients.openWindow(url);
+  return self.clients.openWindow(target);
 }

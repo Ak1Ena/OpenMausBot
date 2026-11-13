@@ -1,6 +1,6 @@
 // Web Push for bot-initiated calls, so a ring reaches a phone whose app is closed. The VAPID keypair is made on first use and
 // kept with the subscriptions in the data dir (0600). Push is best effort: a failure never breaks the ring.
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import webpush from "web-push";
 import { z } from "zod";
@@ -9,10 +9,25 @@ import { writeFileAtomic } from "./atomic.ts";
 
 const RING_TTL_SECONDS = 60;
 const MAX_SUBSCRIPTIONS = 50;
+const SEND_TIMEOUT_MS = 10_000;
+
+/** Browsers' push services only. The endpoint comes from the client, so anything else would make the server fetch a URL of the client's choosing. */
+export function isPushHost(endpoint: string): boolean {
+  let host: string;
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:" || url.port !== "" || url.username || url.password) return false;
+    host = url.hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return host === "fcm.googleapis.com" || host === "web.push.apple.com" || host.endsWith(".push.apple.com")
+    || host.endsWith(".push.services.mozilla.com") || host.endsWith(".notify.windows.com");
+}
 
 const b64url = z.string().regex(/^[\w-]{8,512}$/);
 export const pushSubscriptionSchema = z.object({
-  endpoint: z.url().max(2048).refine((u) => u.startsWith("https://"), "endpoint must be https"),
+  endpoint: z.url().max(2048).refine(isPushHost, "endpoint must be a known push service"),
   expirationTime: z.number().nullable().optional(),
   keys: z.object({ p256dh: b64url, auth: b64url }).strict(),
 }).strict();
@@ -38,7 +53,7 @@ export interface CallPushPayload {
 export type PushSender = (
   subscription: PushSubscriptionInput,
   body: string,
-  options: { TTL: number; urgency: "high"; topic?: string; vapidDetails: { subject: string; publicKey: string; privateKey: string } },
+  options: { TTL: number; timeout: number; urgency: "high"; topic?: string; vapidDetails: { subject: string; publicKey: string; privateKey: string } },
 ) => Promise<unknown>;
 
 export interface CallPushOptions {
@@ -67,8 +82,16 @@ export class CallPush {
   private keys(): z.infer<typeof vapidSchema> {
     if (this.vapid) return this.vapid;
     if (existsSync(this.vapidPath)) {
-      const parsed = vapidSchema.safeParse(JSON.parse(readFileSync(this.vapidPath, "utf8")));
-      if (parsed.success) return (this.vapid = { ...parsed.data, subject: this.subject }); // the current subject wins over one saved earlier
+      let problem = "it does not match the expected shape";
+      try {
+        const parsed = vapidSchema.safeParse(JSON.parse(readFileSync(this.vapidPath, "utf8")));
+        if (parsed.success) return (this.vapid = { ...parsed.data, subject: this.subject }); // the current subject wins over one saved earlier
+      } catch {
+        problem = "it is not valid JSON";
+      }
+      // Unreadable either way: keep a copy, say so, and make a new pair (devices then subscribe again).
+      try { copyFileSync(this.vapidPath, `${this.vapidPath}.bak`); chmodSync(`${this.vapidPath}.bak`, 0o600); } catch { /* the copy is best effort */ }
+      this.log(`call push: the VAPID file was unusable (${problem}); kept a .bak copy and made a new key pair`);
     }
     const fresh = webpush.generateVAPIDKeys();
     this.vapid = { ...fresh, subject: this.subject };
@@ -127,7 +150,7 @@ export class CallPush {
       const dead = new Set<string>();
       await Promise.all(subs.map(async (sub) => {
         try {
-          await this.send(sub, body, { TTL: RING_TTL_SECONDS, urgency: "high", topic: payload.callId.replace(/[^\w-]/g, "").slice(0, 32), vapidDetails });
+          await this.send(sub, body, { TTL: RING_TTL_SECONDS, timeout: SEND_TIMEOUT_MS, urgency: "high", topic: payload.callId.replace(/[^\w-]/g, "").slice(0, 32), vapidDetails });
           result.sent += 1;
         } catch (error) {
           const status = (error as { statusCode?: number }).statusCode;

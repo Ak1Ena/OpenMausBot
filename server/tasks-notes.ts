@@ -82,7 +82,7 @@ export class TasksNotes {
     if (patch.title !== undefined) {
       const title = line(patch.title, TASK_TITLE_MAX);
       if (!title) throw new TasksNotesError(400, "A task needs a title.");
-      task.title = title;
+      task.title = redactSecretsInText(title);
     }
     if (patch.status !== undefined) {
       if (!(TASK_STATUSES as readonly unknown[]).includes(patch.status)) throw new TasksNotesError(400, "Unknown status.");

@@ -41,6 +41,12 @@ it("masks a secret in a task a bot proposes", () => {
   expect(task.title).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
 });
 
+it("masks a secret in a title that is edited later, too", () => {
+  const store = new TasksNotes(fresh());
+  const task = store.addTask({ title: "plain", status: "todo" });
+  expect(store.patchTask(task.id, { title: "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" }).title).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+});
+
 it("shows bots the notes as read-only data, newest first, within a budget", () => {
   const store = new TasksNotes(fresh());
   expect(store.systemPrompt()).toBe("");

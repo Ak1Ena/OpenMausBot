@@ -13449,6 +13449,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const from = store.bot(body.fromBotId);
         if (!from) return json(res, 403, { error: "unknown sender" });
         if (!connectorThread(from.id, body.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+        // A webhook's or email's words could say anything: they never ring the person or fill their task list, on a desktop too.
+        if (outsideDrivenThread(body.fromThreadId)) return json(res, 403, { error: OUTSIDE_REFUSAL });
         const { verdict, call } = incomingCalls.request({ botId: from.id, threadId: body.fromThreadId, reason: body.reason, ...(body.urgent ? { urgent: true } : {}) });
         return json(res, 200, { decision: verdict.decision, reason: verdict.reason, ...(call ? { callId: call.id } : {}) });
       }
@@ -13493,6 +13495,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const from = store.bot(body.fromBotId);
         if (!from) return json(res, 403, { error: "unknown sender" });
         if (!connectorThread(from.id, body.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+        if (outsideDrivenThread(body.fromThreadId)) return json(res, 403, { error: OUTSIDE_REFUSAL });
         try {
           return json(res, 201, { ok: true, task: tasksNotes.addTask({ title: body.title, botId: from.id, threadId: body.fromThreadId, status: "proposed" }) });
         } catch (error) {
