@@ -36,11 +36,16 @@ describe("call service worker", () => {
     expect((w.shown[0]!.options.actions as Array<{ action: string }>).map((a) => a.action)).toEqual(["answer", "decline"]);
   });
 
-  it("skips a ring that has expired, and anything it does not know", async () => {
+  it("shows a quiet missed-call notice for a ring that expired, and nothing for anything it does not know", async () => {
     const w = worker();
     await w.dispatch("push", push(ring({ expiresAt: Date.now() - 1 })));
+    expect(w.shown).toHaveLength(1);
+    expect(w.shown[0]!.title).toBe("Missed call from Ella");
+    expect(w.shown[0]!.options).toMatchObject({ tag: "c1", silent: true });
+    expect(w.shown[0]!.options.requireInteraction).toBeUndefined();
+    expect(w.shown[0]!.options.actions).toBeUndefined();
     await w.dispatch("push", push({ type: "other" }));
-    expect(w.shown).toHaveLength(0);
+    expect(w.shown).toHaveLength(1);
   });
 
   it("shows a plain notification for a test", async () => {

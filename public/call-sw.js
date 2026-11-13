@@ -23,8 +23,18 @@ self.addEventListener("push", (event) => {
     }));
     return;
   }
-  if (typeof call.expiresAt === "number" && call.expiresAt <= Date.now()) return;
   const name = String(call.botName || "A bot");
+  if (typeof call.expiresAt === "number" && call.expiresAt <= Date.now()) {
+    // iOS revokes a subscription when a push shows nothing, so a ring that expired in transit still gets a quiet notice.
+    event.waitUntil(self.registration.showNotification(`Missed call from ${name}`, {
+      body: String(call.reason || ""),
+      tag: String(call.callId),
+      silent: true,
+      renotify: false,
+      data: { type: "call.missed", url: "/" },
+    }));
+    return;
+  }
   event.waitUntil(self.registration.showNotification(`${name} is calling`, {
     body: String(call.reason || ""),
     tag: String(call.callId),

@@ -75,7 +75,21 @@ function ElsewhereRow({ entry }: { entry: KeyEntry }) {
   );
 }
 
+/** With Gemini chosen for Live calls, the Gemini key row below already holds the one Gemini key, so this row keeps only the Live settings. */
+function GeminiLiveRow({ entry }: { entry: KeyEntry }) {
+  const titleId = useId();
+  const shown = { ...entry, labelKey: "keys.label.liveGemini", purposeKey: "keys.purpose.liveGemini" } as const;
+  return (
+    <div data-key-row={entry.id} role="group" aria-labelledby={titleId} className={KEY_ROW}>
+      <RowHeading entry={shown} status={null} titleId={titleId} />
+      <div className={cn("flex flex-col gap-2", KEY_CONTENT)}><LiveProviderSettings /></div>
+    </div>
+  );
+}
+
 export function KeyCatalogRow({ entry, visible }: { entry: KeyEntry; visible: boolean }) {
+  const { state } = useStore();
+  if (entry.id === "liveKey" && state.config?.live?.provider === "gemini") return <GeminiLiveRow entry={entry} />;
   if (entry.kind === "uses" && entry.uses) return <KeyRow id={entry.uses} row={entry.id} />;
   if (entry.kind === "panel") return <PanelRow entry={entry} visible={visible} />;
   if (entry.kind === "elsewhere") return <ElsewhereRow entry={entry} />;

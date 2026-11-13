@@ -126,6 +126,7 @@ describe("searching the keys", () => {
     expect(keyHidden("liveCalls", { live: { provider: "openai" } } as never)).toBe(false);
     expect(keyHidden("liveCalls", null)).toBe(false);
     expect(keyHidden("liveKey", { live: { provider: "fish" } } as never)).toBe(false);
+    expect(keyHidden("liveKey", { live: { provider: "gemini" } } as never)).toBe(false);
   });
 });
 

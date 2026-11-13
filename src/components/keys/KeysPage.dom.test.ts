@@ -146,6 +146,17 @@ describe("the keys page", () => {
     expect(row("liveCalls")).toBeNull();
   });
 
+  it("with Gemini chosen, the Gemini key shows once and the Live row keeps only the model and voice settings", () => {
+    setConfig({ ...fx.config, live: { configured: false, provider: "gemini", voice: "", readTypedReplies: true, idleMinutes: 5 } });
+    page();
+    expect(host.textContent!.match(/Gemini speech API key/g)).toHaveLength(1);
+    const live = row("liveKey")!;
+    expect(live.textContent).toContain("Live calls with Gemini");
+    expect(live.querySelector("input")).toBeNull();
+    expect([...live.querySelectorAll("select")].map((select) => select.value)).toContain("gemini");
+    expect(row("geminiTts")!.querySelector("input")).not.toBeNull();
+  });
+
   it("opens a section that holds a saved key, and counts what is connected", () => {
     setConfig({ ...fx.config, box: { configured: true, last4: "c3d4" } });
     page();
