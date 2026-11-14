@@ -116,6 +116,8 @@ export interface LiveBot {
   name: string;
   title?: string;
   description?: string;
+  /** The bot's standing instructions; only a Gemini call reads it, to give its voice the bot's character. */
+  soul?: string;
 }
 
 export interface LiveHistoryMessage {
