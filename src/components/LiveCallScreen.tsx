@@ -9,7 +9,7 @@ import {
 import { useOrbColor } from "@/lib/orb-color";
 import { useStore } from "@/state/store";
 
-export type LiveScreenMode = "connecting" | "listening" | "speaking" | "thinking" | "muted" | "ended";
+export type LiveScreenMode = "idle" | "connecting" | "listening" | "speaking" | "thinking" | "muted" | "ended";
 
 /** The screen is for Gemini calls: while one runs, and for the few seconds its ending notice shows. */
 export function liveScreenShown(media: LiveMediaState): boolean {
@@ -21,6 +21,7 @@ export function liveScreenShown(media: LiveMediaState): boolean {
 export function liveScreenMode(media: LiveMediaState): LiveScreenMode {
   if (media.phase === "ended" || media.phase === "failed" || media.phase === "ending") return "ended";
   if (media.phase === "starting") return "connecting";
+  if (media.startedAt === null) return "idle";
   if (media.screen?.tool) return "thinking";
   if (media.screen?.speaking) return "speaking";
   return media.muted ? "muted" : "listening";
@@ -61,7 +62,7 @@ export function LiveCallScreen({ preview }: {
     : mode === "thinking" ? t("call.screen.working", { name })
     : mode === "speaking" ? t("call.screen.speaking")
     : mode === "muted" ? t("call.screen.muted")
-    : media.startedAt === null ? t("call.screen.subtitle") : t("call.screen.listening");
+    : mode === "idle" ? t("call.screen.subtitle") : t("call.screen.listening");
   const level = mode === "listening" ? screen?.level ?? 0 : 0;
   const muteLabel = media.muted ? t("call.live.unmute") : t("call.live.mute");
 
@@ -140,7 +141,7 @@ export function LiveCallScreen({ preview }: {
               type="button"
               aria-pressed={media.muted}
               aria-label={muteLabel}
-              disabled={mode === "ended" || mode === "connecting"}
+              disabled={mode === "ended" || mode === "connecting" || mode === "idle"}
               onClick={() => setLiveMuted(!media.muted)}
               className={cn(
                 "grid size-[60px] place-items-center rounded-full border transition-transform active:scale-95 disabled:opacity-40",

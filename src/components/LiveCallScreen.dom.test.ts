@@ -60,6 +60,7 @@ describe("full-screen Live call", () => {
     expect(liveScreenMode(media({ screen: { ...NEW_SCREEN, speaking: true, tool: "x" } }))).toBe("thinking");
     expect(liveScreenMode(media({ muted: true }))).toBe("muted");
     expect(liveScreenMode(media({ phase: "ended", notice: "Call ended." }))).toBe("ended");
+    expect(liveScreenMode(media({ startedAt: null }))).toBe("idle");
   });
 
   it("shows the bot, its status, both captions and the tool chip while it works", () => {
