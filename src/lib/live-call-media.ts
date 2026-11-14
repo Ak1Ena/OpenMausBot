@@ -32,8 +32,40 @@ export interface LiveMediaState {
   busyWith: LiveCallState | null;
   action: LiveCallAction | null;
   hangingUp: boolean;
+  /** Gemini calls: the full-screen call's live captions (the person's last line, the voice's line), the "working" chip's text,
+   * whether the voice is playing and the microphone loudness (0 to 1). */
+  screen?: LiveScreenState;
+  /** The person tucked the full-screen call away; the call bar stays. */
+  minimized?: boolean;
   /** The notice is the computer refusing the microphone: it comes with Open System Settings. */
   micSettings?: boolean;
+}
+
+export interface LiveScreenState {
+  userLine: string;
+  botLine: string;
+  /** The voice's turn is complete: the next person's words start a fresh pair of lines. */
+  turnDone: boolean;
+  tool: string | null;
+  speaking: boolean;
+  level: number;
+}
+
+export const NEW_SCREEN: LiveScreenState = { userLine: "", botLine: "", turnDone: false, tool: null, speaking: false, level: 0 };
+const SCREEN_CHARS = 400;
+
+/** Captions the Rinne way: the person's words replace the finished turn, the voice's words follow them. */
+export function applyScreenFrame(
+  current: LiveScreenState,
+  frame: { kind: "transcript"; role: "user" | "model"; text: string } | { kind: "turn_complete" } | { kind: "tool"; state: "start" | "done" | "cancelled"; label: string },
+): LiveScreenState {
+  if (frame.kind === "turn_complete") return { ...current, turnDone: true };
+  if (frame.kind === "tool") return { ...current, tool: frame.state === "start" ? frame.label : null };
+  if (frame.role === "user") {
+    const fresh = current.turnDone || current.botLine !== "" ? { ...current, userLine: "", botLine: "", turnDone: false } : current;
+    return { ...fresh, userLine: (fresh.userLine + frame.text).slice(-SCREEN_CHARS) };
+  }
+  return { ...current, botLine: (current.botLine + frame.text).slice(-SCREEN_CHARS), turnDone: false };
 }
 
 export interface LiveMediaDeps {
@@ -346,7 +378,22 @@ async function startGeminiCall(target: { botId: string; threadId: string }, mine
   applyServerCall(result.call);
   if (seen?.callId === result.call.callId) applyServerCall(seen);
   if (mine !== generation) return;
+  const screen = (patch: Partial<LiveScreenState>) => {
+    if (mine === generation) set({ screen: { ...(state.screen ?? NEW_SCREEN), ...patch } });
+  };
+  const frame = (next: Parameters<typeof applyScreenFrame>[1]) => {
+    if (mine === generation) set({ screen: applyScreenFrame(state.screen ?? NEW_SCREEN, next) });
+  };
+  set({ screen: NEW_SCREEN });
   const call = new GeminiCall(transport, {
+    transcript: (role, text) => frame({ kind: "transcript", role, text }),
+    turnComplete: () => frame({ kind: "turn_complete" }),
+    tool: (toolState, label) => frame({ kind: "tool", state: toolState, label }),
+    speaking: (speaking) => screen({ speaking }),
+    level: (level) => {
+      const before = state.screen?.level ?? 0;
+      if (Math.abs(level - before) >= 0.06 || (level === 0 && before !== 0)) screen({ level });
+    },
     connected: () => {
       if (mine !== generation) return;
       geminiConnected = true;
@@ -382,6 +429,10 @@ export async function hangUpLiveCall(): Promise<void> {
   if (mine !== generation) return;
   release();
   set({ ...IDLE });
+}
+
+export function setLiveScreenMinimized(minimized: boolean): void {
+  set({ minimized });
 }
 
 export function setLiveMuted(muted: boolean): void {

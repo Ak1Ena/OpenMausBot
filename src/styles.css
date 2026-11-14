@@ -3613,3 +3613,12 @@ button:disabled.bg-danger {
 .trace-step-box { background: color-mix(in srgb, #8b7cf6 14%, var(--color-card)); border-color: color-mix(in srgb, #8b7cf6 30%, var(--color-card)); }
 .trace-step-ink { color: color-mix(in srgb, #7c6cf0 85%, var(--color-ink)); }
 .trace-tool-ink { color: color-mix(in srgb, #1f9a8c 80%, var(--color-ink)); }
+
+/* Full-screen Live call: the orb's rings. Which ring moves follows the call's state (data-state). */
+@keyframes live-ring-pulse { 0% { transform: scale(0.9); opacity: 1; } 100% { transform: scale(1.15); opacity: 0; } }
+@keyframes live-ring-spin { to { transform: rotate(360deg); } }
+[data-live-screen][data-state="listening"] .live-ring { border-color: color-mix(in srgb, var(--color-accent) 22%, transparent); }
+[data-live-screen][data-state="speaking"] .live-ring-outer { border-color: color-mix(in srgb, var(--color-accent) 22%, transparent); animation: live-ring-pulse 1.6s ease-out infinite; }
+[data-live-screen][data-state="connecting"] .live-ring,
+[data-live-screen][data-state="thinking"] .live-ring { border-color: transparent; border-top-color: var(--color-accent); animation: live-ring-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { [data-live-screen] .live-ring { animation: none !important; } }
