@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Mic, MicOff, PhoneOff, RotateCcw, Settings, X } from "lucide-react";
+import { ExternalLink, Maximize2, Mic, MicOff, PhoneOff, RotateCcw, Settings, X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import {
-  dismissLiveNotice, hangUpLiveCall, isLiveCallRunning, liveCallChord, setLiveMuted, takeLiveCallAction, useLiveMedia,
+  dismissLiveNotice, hangUpLiveCall, isLiveCallRunning, liveCallChord, setLiveMuted, setLiveScreenMinimized, takeLiveCallAction, useLiveMedia,
   type LiveCallAction, type LiveMediaState,
 } from "@/lib/live-call-media";
 import { api, liveCallFromFrame, nextLiveCallLookup, useStore, type Action, type Bot } from "@/state/store";
@@ -181,6 +181,17 @@ export function LiveCallBar({ bot }: { bot: Bot }) {
       </span>
       {view.hint && <span role="status" className="order-last w-full min-w-0 truncate text-[12px] text-warning" title={view.hint}>{view.hint}</span>}
       <span className="ml-auto flex shrink-0 items-center gap-1">
+        {media.provider === "gemini" && (
+          <button
+            type="button"
+            aria-label={t("call.screen.open")}
+            title={t("call.screen.open")}
+            className={cn(button, "text-ink-secondary hover:text-ink")}
+            onClick={() => setLiveScreenMinimized(false)}
+          >
+            <Maximize2 className="size-3.5" />
+          </button>
+        )}
         <button
           ref={gearRef}
           type="button"

@@ -32,6 +32,16 @@ export interface GeminiCallHooks {
   connected(): void;
   /** The call is over: the harness closed it, or the socket dropped. */
   ended(reason: string): void;
+  /** What was said, for captions. Pieces of one turn arrive in order. */
+  transcript?(role: "user" | "model", text: string): void;
+  /** The voice finished its turn: the caption is complete. */
+  turnComplete?(): void;
+  /** The bot is working on something Gemini handed it. `start` shows the chip; `done` and `cancelled` hide it. */
+  tool?(state: "start" | "done" | "cancelled", label: string): void;
+  /** The voice started (true) or stopped (false) playing; drives the speaking ring. */
+  speaking?(speaking: boolean): void;
+  /** Microphone loudness, 0 to 1, about ten times a second. */
+  level?(level: number): void;
 }
 
 export class GeminiCall {
@@ -44,6 +54,9 @@ export class GeminiCall {
   private playing = new Set<AudioBufferSourceNode>();
   private muted = false;
   private closed = false;
+  private speaking = false;
+  private levelPeak = 0;
+  private levelSamples = 0;
 
   constructor(private readonly transport: LiveGeminiTransport, private readonly hooks: GeminiCallHooks) {}
 
@@ -85,7 +98,9 @@ export class GeminiCall {
   }
 
   private onMic(samples: Float32Array): void {
-    if (this.muted || this.closed) return;
+    if (this.closed) return;
+    this.reportLevel(samples);
+    if (this.muted) return;
     this.pending.push(samples);
     this.pendingSamples += samples.length;
     if (this.pendingSamples < SEND_SAMPLES) return;
@@ -110,6 +125,9 @@ export class GeminiCall {
     if (frame.type === "ready") this.hooks.connected();
     else if (frame.type === "audio") this.play(pcm16Base64ToFloat(frame.data));
     else if (frame.type === "interrupted") this.stopPlaying();
+    else if (frame.type === "transcript") this.hooks.transcript?.(frame.role, frame.text);
+    else if (frame.type === "turn_complete") this.hooks.turnComplete?.();
+    else if (frame.type === "tool") this.hooks.tool?.(frame.state, frame.label);
     else if (frame.type === "closed") this.finish(frame.reason);
   }
 
@@ -125,7 +143,29 @@ export class GeminiCall {
     source.start(this.playAt);
     this.playAt += buffer.duration;
     this.playing.add(source);
-    source.onended = () => this.playing.delete(source);
+    this.setSpeaking(true);
+    source.onended = () => {
+      this.playing.delete(source);
+      if (!this.playing.size) this.setSpeaking(false);
+    };
+  }
+
+  private setSpeaking(speaking: boolean): void {
+    if (this.speaking === speaking) return;
+    this.speaking = speaking;
+    this.hooks.speaking?.(speaking);
+  }
+
+  private reportLevel(samples: Float32Array): void {
+    if (!this.hooks.level) return;
+    let peak = 0;
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+    this.levelPeak = Math.max(this.levelPeak, peak);
+    this.levelSamples += samples.length;
+    if (this.levelSamples < this.transport.inputRate / 10) return;
+    this.hooks.level(this.muted ? 0 : Math.min(1, this.levelPeak * 3));
+    this.levelPeak = 0;
+    this.levelSamples = 0;
   }
 
   private stopPlaying(): void {
@@ -134,6 +174,7 @@ export class GeminiCall {
     }
     this.playing.clear();
     this.playAt = 0;
+    this.setSpeaking(false);
   }
 
   private finish(reason: string): void {
