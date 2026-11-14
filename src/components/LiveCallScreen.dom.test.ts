@@ -8,7 +8,7 @@ import { setLocale } from "@/lib/i18n";
 import { NEW_SCREEN, type LiveMediaState } from "@/lib/live-call-media";
 
 const f = vi.hoisted(() => ({ media: {} as unknown, hangUp: vi.fn(), mute: vi.fn(), minimize: vi.fn() }));
-vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [{ id: "bot-1", name: "Ella" }] } }) }));
+vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [{ id: "bot-1", name: "Ella", title: "Chief of Staff", description: "Runs the team", color: "blue" }] } }) }));
 vi.mock("@/lib/live-call-media", async (original) => ({
   ...(await original<typeof import("@/lib/live-call-media")>()),
   useLiveMedia: () => f.media,
@@ -93,5 +93,12 @@ describe("full-screen Live call", () => {
     expect(orb.querySelector<HTMLElement>(".live-orb-scale")!.style.getPropertyValue("--orb-level")).toBe("0.5");
     render(media({ muted: true, screen: { ...NEW_SCREEN, level: 0.5 } }));
     expect(host.querySelector<HTMLElement>(".live-orb-scale")!.style.getPropertyValue("--orb-level")).toBe("0");
+  });
+
+  it("puts the bot's role under its name, and colours the orb from the bot's colour", () => {
+    render(media());
+    const lines = [...host.querySelectorAll("h1, [data-live-byline], [role=status]")].map((node) => node.textContent);
+    expect(lines).toEqual(["Ella", "Chief of Staff", "Listening…"]);
+    expect(host.querySelector<HTMLElement>("[data-live-orb]")!.style.getPropertyValue("--orb-base")).toBe("var(--identity-blue)");
   });
 });

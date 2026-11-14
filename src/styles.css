@@ -3620,10 +3620,12 @@ button:disabled.bg-danger {
 @keyframes live-orb-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
 @keyframes live-orb-pulse { 0%, 100% { transform: scale(0.97); } 50% { transform: scale(1.08); } }
 .live-orb {
-  --orb-a: light-dark(#d6436a, #f0728f);
-  --orb-b: light-dark(#ff8fa9, #ffa1b6);
-  --orb-c: light-dark(#ffc9a3, #c06be0);
-  --orb-d: light-dark(#ffe4ec, #ffd1dc);
+  /* --orb-base is the bot's colour (set inline); without one the theme accent stands in. Base, light tint, deep shade. */
+  --orb-hue: var(--orb-base, var(--color-accent));
+  --orb-a: color-mix(in srgb, var(--orb-hue) 100%, transparent);
+  --orb-b: light-dark(color-mix(in srgb, var(--orb-hue) 55%, white), color-mix(in srgb, var(--orb-hue) 62%, white));
+  --orb-c: light-dark(color-mix(in srgb, var(--orb-hue) 62%, #1a0f3a), color-mix(in srgb, var(--orb-hue) 70%, #2a1560));
+  --orb-d: light-dark(color-mix(in srgb, var(--orb-hue) 20%, white), color-mix(in srgb, var(--orb-hue) 30%, white));
   --orb-speed: 1;
   --orb-level: 0;
   position: relative; display: grid; place-items: center; width: 200px; height: 200px; flex: none;
