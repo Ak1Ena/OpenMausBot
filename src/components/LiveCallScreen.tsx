@@ -7,6 +7,7 @@ import {
   hangUpLiveCall, setLiveMuted, setLiveScreenMinimized, useLiveMedia, type LiveMediaState,
 } from "@/lib/live-call-media";
 import { useStore } from "@/state/store";
+import { BotAvatar } from "./Avatar";
 
 export type LiveScreenMode = "connecting" | "listening" | "speaking" | "thinking" | "muted" | "ended";
 
@@ -31,7 +32,10 @@ function clock(ms: number): string {
 }
 
 /** The full-screen call, after the Rinne Gemini call page: an orb, one status line, live captions, mute and end. */
-export function LiveCallScreen({ preview }: { /** The dev gallery shows a fixed call; the app leaves this out. */ preview?: LiveMediaState } = {}) {
+export function LiveCallScreen({ preview, fallbackName }: {
+  /** The dev gallery shows a fixed call; the app leaves this out. */ preview?: LiveMediaState;
+  /** Only the gallery: the name to show when the store has no such bot. */ fallbackName?: string;
+} = {}) {
   const live = useLiveMedia();
   const media = preview ?? live;
   const { state } = useStore();
@@ -46,7 +50,7 @@ export function LiveCallScreen({ preview }: { /** The dev gallery shows a fixed 
   if (!shown) return null;
 
   const bot = state.bots.find((candidate) => candidate.id === media.botId);
-  const name = bot?.name ?? "";
+  const name = bot?.name ?? fallbackName ?? "";
   const mode = liveScreenMode(media);
   const screen = media.screen;
   const failed = media.phase === "failed";
@@ -96,12 +100,14 @@ export function LiveCallScreen({ preview }: { /** The dev gallery shows a fixed 
             style={{ transform: level ? `scale(${1 + level * 0.12})` : undefined }}
           />
           <div
+            data-live-orb=""
             className={cn(
-              "relative z-10 grid size-[120px] place-items-center rounded-full text-[44px] font-bold transition-colors",
-              grey ? "bg-control text-ink-secondary" : "bg-accent text-accent-ink",
+              "relative z-10 grid size-[120px] place-items-center overflow-hidden rounded-full text-[44px] font-bold transition-[filter,opacity] duration-300",
+              !bot && "bg-accent text-accent-ink",
+              grey && "opacity-55 grayscale",
             )}
           >
-            {name.trim().charAt(0).toUpperCase() || "·"}
+            {bot ? <BotAvatar bot={bot} size={120} animated={!grey} /> : name.trim().charAt(0).toUpperCase() || "·"}
           </div>
         </div>
 
