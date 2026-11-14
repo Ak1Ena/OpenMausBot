@@ -3614,13 +3614,48 @@ button:disabled.bg-danger {
 .trace-step-ink { color: color-mix(in srgb, #7c6cf0 85%, var(--color-ink)); }
 .trace-tool-ink { color: color-mix(in srgb, #1f9a8c 80%, var(--color-ink)); }
 
-/* Full-screen Live call: the orb's rings. Which ring moves follows the call's state (data-state). */
-@keyframes live-ring-pulse { 0% { transform: scale(0.9); opacity: 1; } 100% { transform: scale(1.15); opacity: 0; } }
-@keyframes live-ring-spin { to { transform: rotate(360deg); } }
-[data-live-screen][data-state="listening"] .live-ring { border-color: color-mix(in srgb, var(--color-accent) 22%, transparent); }
-[data-live-screen][data-state="speaking"] .live-ring-outer { border-color: color-mix(in srgb, var(--color-accent) 22%, transparent); animation: live-ring-pulse 1.6s ease-out infinite; }
-[data-live-screen][data-state="connecting"] .live-ring,
-[data-live-screen][data-state="thinking"] .live-ring { border-color: color-mix(in srgb, var(--color-accent) 22%, transparent); border-top-color: var(--color-accent); animation: live-ring-spin 1.1s linear infinite; }
-[data-live-screen][data-state="connecting"] .live-ring-outer,
-[data-live-screen][data-state="thinking"] .live-ring-outer { animation-duration: 1.7s; animation-direction: reverse; }
-@media (prefers-reduced-motion: reduce) { [data-live-screen] .live-ring { animation: none !important; } }
+/* Full-screen Live call: the orb, a soft glowing sphere. Layered radial blurs drift inside a clipped circle; the call's
+   state (data-state) sets how fast they drift, whether it breathes or pulses, and how dim it is. Rinne's pink family. */
+@keyframes live-orb-drift { to { transform: rotate(360deg); } }
+@keyframes live-orb-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+@keyframes live-orb-pulse { 0%, 100% { transform: scale(0.97); } 50% { transform: scale(1.08); } }
+.live-orb {
+  --orb-a: light-dark(#d6436a, #f0728f);
+  --orb-b: light-dark(#ff8fa9, #ffa1b6);
+  --orb-c: light-dark(#ffc9a3, #c06be0);
+  --orb-d: light-dark(#ffe4ec, #ffd1dc);
+  --orb-speed: 1;
+  --orb-level: 0;
+  position: relative; display: grid; place-items: center; width: 200px; height: 200px; flex: none;
+}
+.live-orb-scale { position: relative; width: 160px; height: 160px; transition: transform 90ms linear; transform: scale(calc(1 + var(--orb-level) * 0.14)); }
+.live-orb-glow {
+  position: absolute; inset: -14px; border-radius: 9999px; background: radial-gradient(circle, var(--orb-a) 0%, var(--orb-b) 55%, transparent 72%);
+  filter: blur(22px); opacity: 0.5; transition: opacity 400ms, filter 400ms;
+}
+.live-orb-body {
+  position: absolute; inset: 0; overflow: hidden; border-radius: 9999px; isolation: isolate;
+  background: radial-gradient(circle at 50% 55%, var(--orb-b), var(--orb-a) 80%);
+  box-shadow: inset 0 -10px 28px color-mix(in srgb, var(--orb-a) 70%, black), inset 0 8px 22px color-mix(in srgb, var(--orb-d) 70%, transparent);
+  transition: filter 500ms, opacity 500ms; animation: live-orb-breathe 5s ease-in-out infinite;
+}
+.live-orb-blob { position: absolute; border-radius: 9999px; filter: blur(14px); animation: live-orb-drift calc(var(--d) / var(--orb-speed)) linear infinite; }
+.live-orb-blob.a { width: 78%; height: 78%; left: -8%; top: -6%; background: radial-gradient(circle at 35% 35%, var(--orb-d), transparent 62%); transform-origin: 78% 80%; --d: 17s; }
+.live-orb-blob.b { width: 70%; height: 70%; right: -10%; bottom: -8%; background: radial-gradient(circle at 60% 60%, var(--orb-c), transparent 64%); transform-origin: 20% 24%; --d: 23s; animation-direction: reverse; }
+.live-orb-blob.c { width: 60%; height: 60%; left: 30%; top: 4%; background: radial-gradient(circle, var(--orb-a), transparent 66%); transform-origin: 40% 90%; --d: 13s; }
+.live-orb-sheen {
+  position: absolute; inset: -20%; opacity: 0; transition: opacity 400ms; mix-blend-mode: soft-light;
+  background: conic-gradient(from 0deg, transparent 0 30%, var(--orb-d) 48%, transparent 66% 100%); animation: live-orb-drift 3.2s linear infinite;
+}
+.live-orb-gloss { position: absolute; inset: 0; border-radius: 9999px; background: radial-gradient(ellipse at 32% 20%, color-mix(in srgb, white 55%, transparent), transparent 46%); }
+[data-live-screen][data-state="idle"] .live-orb, [data-live-screen][data-state="muted"] .live-orb, [data-live-screen][data-state="ended"] .live-orb { --orb-speed: 0.12; }
+[data-live-screen][data-state="idle"] .live-orb-body, [data-live-screen][data-state="muted"] .live-orb-body, [data-live-screen][data-state="ended"] .live-orb-body { filter: saturate(0.22) brightness(0.92); opacity: 0.8; animation: none; }
+[data-live-screen][data-state="idle"] .live-orb-glow, [data-live-screen][data-state="muted"] .live-orb-glow, [data-live-screen][data-state="ended"] .live-orb-glow { opacity: 0.1; filter: blur(22px) saturate(0); }
+[data-live-screen][data-state="listening"] .live-orb-glow { opacity: 0.55; }
+[data-live-screen][data-state="speaking"] .live-orb { --orb-speed: 2.6; }
+[data-live-screen][data-state="speaking"] .live-orb-body { animation: live-orb-pulse 1.1s ease-in-out infinite; }
+[data-live-screen][data-state="speaking"] .live-orb-glow { opacity: 0.85; filter: blur(26px); }
+[data-live-screen][data-state="connecting"] .live-orb, [data-live-screen][data-state="thinking"] .live-orb { --orb-speed: 3.4; }
+[data-live-screen][data-state="connecting"] .live-orb-sheen, [data-live-screen][data-state="thinking"] .live-orb-sheen { opacity: 0.9; }
+[data-live-screen][data-state="connecting"] .live-orb-body, [data-live-screen][data-state="thinking"] .live-orb-body { animation: none; }
+@media (prefers-reduced-motion: reduce) { [data-live-screen] .live-orb-body, [data-live-screen] .live-orb-blob, [data-live-screen] .live-orb-sheen { animation: none !important; } [data-live-screen] .live-orb-scale { transition: none; } }

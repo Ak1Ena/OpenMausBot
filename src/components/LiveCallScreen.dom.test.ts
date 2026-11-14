@@ -16,7 +16,6 @@ vi.mock("@/lib/live-call-media", async (original) => ({
   setLiveMuted: f.mute,
   setLiveScreenMinimized: f.minimize,
 }));
-vi.mock("./Avatar", () => ({ BotAvatar: ({ bot }: { bot: { name: string } }) => createElement("i", { "data-avatar": bot.name }) }));
 import { LiveCallScreen, liveScreenMode, liveScreenShown } from "./LiveCallScreen";
 
 const media = (patch: Partial<LiveMediaState> = {}): LiveMediaState => ({
@@ -85,22 +84,14 @@ describe("full-screen Live call", () => {
     expect(f.minimize).toHaveBeenCalledWith(true);
   });
 
-  it("fills the orb with the bot's avatar, dimmed when idle, muted or ended", () => {
-    const orb = () => host.querySelector("[data-live-orb]")!;
-    render(media());
-    expect(orb().querySelector("[data-avatar]")?.getAttribute("data-avatar")).toBe("Ella");
-    expect(orb().className).not.toContain("grayscale");
-    render(media({ muted: true }));
-    expect(orb().className).toContain("grayscale");
-    render(media({ phase: "ended", notice: "Call ended." }));
-    expect(orb().className).toContain("grayscale");
-  });
-
-  it("falls back to the initial when the bot is not known", () => {
-    f.media = media({ botId: "gone" });
-    flushSync(() => root.render(createElement(LiveCallScreen, { fallbackName: "rinne" } as never)));
+  it("draws a glowing orb with no letter or avatar in it, its scale following the mic level", () => {
+    render(media({ screen: { ...NEW_SCREEN, level: 0.5 } }));
     const orb = host.querySelector("[data-live-orb]")!;
-    expect(orb.querySelector("[data-avatar]")).toBeNull();
-    expect(orb.textContent).toBe("R");
+    expect(orb.querySelector(".live-orb-body")).not.toBeNull();
+    expect(orb.textContent).toBe("");
+    expect(orb.querySelector("img, [data-avatar]")).toBeNull();
+    expect(orb.querySelector<HTMLElement>(".live-orb-scale")!.style.getPropertyValue("--orb-level")).toBe("0.5");
+    render(media({ muted: true, screen: { ...NEW_SCREEN, level: 0.5 } }));
+    expect(host.querySelector<HTMLElement>(".live-orb-scale")!.style.getPropertyValue("--orb-level")).toBe("0");
   });
 });

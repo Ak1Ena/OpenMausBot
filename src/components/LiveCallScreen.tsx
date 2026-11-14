@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { ChevronLeft, Mic, MicOff, PhoneOff } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -7,7 +7,6 @@ import {
   hangUpLiveCall, setLiveMuted, setLiveScreenMinimized, useLiveMedia, type LiveMediaState,
 } from "@/lib/live-call-media";
 import { useStore } from "@/state/store";
-import { BotAvatar } from "./Avatar";
 
 export type LiveScreenMode = "connecting" | "listening" | "speaking" | "thinking" | "muted" | "ended";
 
@@ -32,9 +31,8 @@ function clock(ms: number): string {
 }
 
 /** The full-screen call, after the Rinne Gemini call page: an orb, one status line, live captions, mute and end. */
-export function LiveCallScreen({ preview, fallbackName }: {
+export function LiveCallScreen({ preview }: {
   /** The dev gallery shows a fixed call; the app leaves this out. */ preview?: LiveMediaState;
-  /** Only the gallery: the name to show when the store has no such bot. */ fallbackName?: string;
 } = {}) {
   const live = useLiveMedia();
   const media = preview ?? live;
@@ -49,8 +47,7 @@ export function LiveCallScreen({ preview, fallbackName }: {
   }, [shown, media.startedAt]);
   if (!shown) return null;
 
-  const bot = state.bots.find((candidate) => candidate.id === media.botId);
-  const name = bot?.name ?? fallbackName ?? "";
+  const name = state.bots.find((candidate) => candidate.id === media.botId)?.name ?? "";
   const mode = liveScreenMode(media);
   const screen = media.screen;
   const failed = media.phase === "failed";
@@ -63,7 +60,6 @@ export function LiveCallScreen({ preview, fallbackName }: {
     : media.startedAt === null ? t("call.screen.subtitle") : t("call.screen.listening");
   const level = mode === "listening" ? screen?.level ?? 0 : 0;
   const muteLabel = media.muted ? t("call.live.unmute") : t("call.live.mute");
-  const grey = mode === "muted" || mode === "ended";
 
   return (
     <div
@@ -93,21 +89,16 @@ export function LiveCallScreen({ preview, fallbackName }: {
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4">
-        <div className="relative grid size-[200px] flex-none place-items-center" aria-hidden="true">
-          <div className="live-ring live-ring-outer absolute -inset-[22px] rounded-full border border-transparent transition-colors" />
-          <div
-            className="live-ring absolute inset-0 rounded-full border border-hairline transition-[transform,border-color] duration-75"
-            style={{ transform: level ? `scale(${1 + level * 0.12})` : undefined }}
-          />
-          <div
-            data-live-orb=""
-            className={cn(
-              "relative z-10 grid size-[120px] place-items-center overflow-hidden rounded-full text-[44px] font-bold transition-[filter,opacity] duration-300",
-              !bot && "bg-accent text-accent-ink",
-              grey && "opacity-55 grayscale",
-            )}
-          >
-            {bot ? <BotAvatar bot={bot} size={120} animated={!grey} /> : name.trim().charAt(0).toUpperCase() || "·"}
+        <div className="live-orb" data-live-orb="" aria-hidden="true">
+          <div className="live-orb-scale" style={{ "--orb-level": level } as CSSProperties}>
+            <div className="live-orb-glow" />
+            <div className="live-orb-body">
+              <span className="live-orb-blob a" />
+              <span className="live-orb-blob b" />
+              <span className="live-orb-blob c" />
+              <span className="live-orb-sheen" />
+              <span className="live-orb-gloss" />
+            </div>
           </div>
         </div>
 
