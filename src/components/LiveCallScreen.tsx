@@ -6,6 +6,7 @@ import { t } from "@/lib/i18n";
 import {
   hangUpLiveCall, setLiveMuted, setLiveScreenMinimized, useLiveMedia, type LiveMediaState,
 } from "@/lib/live-call-media";
+import { useOrbColor } from "@/lib/orb-color";
 import { useStore } from "@/state/store";
 
 export type LiveScreenMode = "connecting" | "listening" | "speaking" | "thinking" | "muted" | "ended";
@@ -39,6 +40,7 @@ export function LiveCallScreen({ preview }: {
   const { state } = useStore();
   const [now, setNow] = useState(() => Date.now());
   const shown = liveScreenShown(media);
+  const orbColor = useOrbColor(state.bots.find((candidate) => candidate.id === media.botId));
   useEffect(() => {
     if (!shown || media.startedAt === null) return;
     setNow(Date.now());
@@ -47,7 +49,9 @@ export function LiveCallScreen({ preview }: {
   }, [shown, media.startedAt]);
   if (!shown) return null;
 
-  const name = state.bots.find((candidate) => candidate.id === media.botId)?.name ?? "";
+  const bot = state.bots.find((candidate) => candidate.id === media.botId);
+  const name = bot?.name ?? "";
+  const byline = (bot?.title || bot?.description || "").trim();
   const mode = liveScreenMode(media);
   const screen = media.screen;
   const failed = media.phase === "failed";
@@ -89,7 +93,7 @@ export function LiveCallScreen({ preview }: {
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4">
-        <div className="live-orb" data-live-orb="" aria-hidden="true">
+        <div className="live-orb" data-live-orb="" aria-hidden="true" style={orbColor ? ({ "--orb-base": orbColor } as CSSProperties) : undefined}>
           <div className="live-orb-scale" style={{ "--orb-level": level } as CSSProperties}>
             <div className="live-orb-glow" />
             <div className="live-orb-body">
@@ -104,6 +108,7 @@ export function LiveCallScreen({ preview }: {
 
         <div className="w-full max-w-[560px] text-center">
           <h1 className="text-[24px] font-semibold tracking-tight">{name}</h1>
+          {byline && <p data-live-byline="" className="mx-auto max-w-full truncate text-[13px] text-ink-tertiary" title={byline}>{byline}</p>}
           <p
             role="status"
             aria-live="polite"
