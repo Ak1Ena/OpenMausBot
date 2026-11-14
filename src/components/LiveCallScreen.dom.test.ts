@@ -16,6 +16,7 @@ vi.mock("@/lib/live-call-media", async (original) => ({
   setLiveMuted: f.mute,
   setLiveScreenMinimized: f.minimize,
 }));
+vi.mock("./Avatar", () => ({ BotAvatar: ({ bot }: { bot: { name: string } }) => createElement("i", { "data-avatar": bot.name }) }));
 import { LiveCallScreen, liveScreenMode, liveScreenShown } from "./LiveCallScreen";
 
 const media = (patch: Partial<LiveMediaState> = {}): LiveMediaState => ({
@@ -82,5 +83,24 @@ describe("full-screen Live call", () => {
     expect(f.hangUp).toHaveBeenCalled();
     host.querySelector<HTMLButtonElement>('button[aria-label="Back to chat"]')!.click();
     expect(f.minimize).toHaveBeenCalledWith(true);
+  });
+
+  it("fills the orb with the bot's avatar, dimmed when idle, muted or ended", () => {
+    const orb = () => host.querySelector("[data-live-orb]")!;
+    render(media());
+    expect(orb().querySelector("[data-avatar]")?.getAttribute("data-avatar")).toBe("Ella");
+    expect(orb().className).not.toContain("grayscale");
+    render(media({ muted: true }));
+    expect(orb().className).toContain("grayscale");
+    render(media({ phase: "ended", notice: "Call ended." }));
+    expect(orb().className).toContain("grayscale");
+  });
+
+  it("falls back to the initial when the bot is not known", () => {
+    f.media = media({ botId: "gone" });
+    flushSync(() => root.render(createElement(LiveCallScreen, { fallbackName: "rinne" } as never)));
+    const orb = host.querySelector("[data-live-orb]")!;
+    expect(orb.querySelector("[data-avatar]")).toBeNull();
+    expect(orb.textContent).toBe("R");
   });
 });
