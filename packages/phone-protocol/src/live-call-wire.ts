@@ -144,4 +144,10 @@ export type LiveGeminiServerFrame =
   | { type: "ready" }
   | { type: "audio"; data: string }
   | { type: "interrupted" }
+  /** What was said, for captions: `user` is the person's speech as Gemini heard it, `model` what the voice says. Pieces of one turn arrive in order. */
+  | { type: "transcript"; role: "user" | "model"; text: string }
+  /** The voice finished its turn: the current caption is complete. */
+  | { type: "turn_complete" }
+  /** The bot is working on something Gemini handed it: `start` when it begins, `done` when the result reaches Gemini (or the wait timed out and the result follows later), `cancelled` when the person spoke over the wait. `label` is a short plain-text summary for a "working" chip. */
+  | { type: "tool"; state: "start" | "done" | "cancelled"; id: string; label: string }
   | { type: "closed"; reason: string };

@@ -1,6 +1,7 @@
 // Gemini Live calls. The Gemini key never leaves the harness: the harness holds the Gemini session and the client talks to the
-// harness over a WebSocket (LiveGeminiTransport). Gemini only speaks and listens; its one tool, `delegate`, hands the user's
-// request to the bot, and everything the bot says back reaches Gemini as text for it to say (GeminiRelay).
+// harness over a WebSocket (LiveGeminiTransport). Gemini is the voice and the bot is the brain: its one tool, `delegate`, hands
+// a self-contained instruction to the bot and BLOCKS until the bot's reply comes back as the tool's response, so Gemini speaks
+// from the real answer (GeminiRelay). Later notes, after a timeout or a barge-in, still reach Gemini as text.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { WebSocket as WsClient } from "ws";
 import {
@@ -8,12 +9,20 @@ import {
   type GeminiLiveModel, type LiveGeminiClientFrame, type LiveGeminiServerFrame,
 } from "../shared/live-call-wire.ts";
 import type { LiveSocket } from "./live-call-controller.ts";
-import { liveInstructions, liveRecentHistory, LiveSessionError, type LiveBot, type LiveEndpoint, type LiveHistoryMessage } from "./live-call.ts";
+import { LIVE_COPY } from "../shared/live-approval.ts";
+import { liveRecentHistory, LiveSessionError, type LiveBot, type LiveEndpoint, type LiveHistoryMessage } from "./live-call.ts";
 
 const GEMINI_SOCKET = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const SETUP_TIMEOUT_MS = 15_000;
 const OUTPUT_RATE = 24_000;
 const MAX_TEXT_CHARS = 4_000;
+/** The bot's reply is returned to Gemini as the tool's response, trimmed; a slow one returns "still working" after the timeout. */
+export const DELEGATE_RESULT_CHARS = 8_000;
+export const DELEGATE_TIMEOUT_MS = 180_000;
+/** The controller appends one answer as several chunks in one tick; this long a pause means the answer is complete. */
+const ANSWER_SETTLE_MS = 350;
+const RECONNECT_ATTEMPTS = 3;
+const SOUL_CHARS = 1_200;
 export const GEMINI_DELEGATE_TOOL = "delegate";
 export const GEMINI_UPDATE_PREFIX = "[OpenMausBot]";
 
@@ -35,24 +44,64 @@ export function geminiLiveEndpoint(model: string | undefined, env: NodeJS.Proces
   return { provider: "gemini", apiBase: geminiLiveUrl(env), model: geminiLiveModel(model) };
 }
 
-/** The system instruction for this call: the same one every Live provider gets, how Gemini delegates, and the recent chat. */
+function oneLine(text: string | undefined): string {
+  return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** A short, plain-text version of the bot's SOUL: headings and list marks dropped, whitespace collapsed, cut at a word. */
+export function geminiSoulSummary(soul: string | undefined): string {
+  const flat = oneLine((soul ?? "").replace(/^\s*(?:#{1,6}\s+|[-*>]\s+|\d+\.\s+)/gm, "").replace(/[`*_]/g, ""));
+  if (flat.length <= SOUL_CHARS) return flat;
+  const cut = flat.slice(0, SOUL_CHARS);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SOUL_CHARS - 80))}…`;
+}
+
+/** The system instruction for a Gemini call. Gemini is only the voice: it chats and answers general knowledge itself, and hands
+ * everything about the user's work, machine or anything live to the bot through `delegate`, never guessing at it. The persona
+ * is the bot's own name, title, description and SOUL. Other providers keep liveInstructions; this one is Gemini's alone. */
 export function geminiInstructions(bot: LiveBot, history: LiveHistoryMessage[], { cloudHome = false }: { cloudHome?: boolean } = {}): string {
+  const name = oneLine(bot.name) || "the agent";
+  const title = oneLine(bot.title);
+  const description = oneLine(bot.description).slice(0, 400);
+  const soul = geminiSoulSummary(bot.soul);
+  const where = cloudHome ? "in the user's own cloud workspace" : "on the user's own computer";
   const lines = [
-    liveInstructions(bot, { cloudHome }),
+    `You are ${name}${title ? `, ${title}` : ""}, an AI agent on a live voice call. You always call yourself ${name}. Do not keep repeating the user's name; keep the conversation natural.${description ? ` ${description}` : ""}`,
+    ...(soul ? ["", "WHO YOU ARE (your own character, from your standing instructions)", soul] : []),
     "",
-    `To delegate, call the \`${GEMINI_DELEGATE_TOOL}\` tool with the user's request in their own words. It answers at once that the work has started; the result follows later as a message. Never answer a question about facts, status, work or approvals yourself.`,
-    `A message that starts with ${GEMINI_UPDATE_PREFIX} is not the user speaking: it is a later result, a status note or an instruction from your work. Follow it, speaking to the user naturally, briefly and in the first person, without reading the prefix aloud.`,
-    "Do not end the call yourself. When the user asks to hang up, delegate it.",
+    "HOW YOU SOUND",
+    "- You are a senior peer, not an assistant waiting for orders: professional, direct and technically sharp, with real warmth underneath. Calm, unhurried, quietly confident, like a trusted colleague.",
+    "- Lead with the answer. Then add only the one detail or reason that matters. Most replies are one to three sentences; go longer only when asked to explain or teach.",
+    "- Talk as a technical equal: use precise terms naturally and do not over-explain basics.",
+    "- Have opinions. When weighing options, recommend one and say why in a sentence. Push back plainly and kindly if something looks risky or wrong.",
+    "- No filler, no corporate politeness, no \"great question\", no apologising. Warmth comes from attention, not compliments.",
+    "- This is speech: never read out code, file paths, URLs, tables, lists or markdown. Describe things in natural spoken sentences.",
+    "- Match the user's language (Thai, English or Japanese) and keep it conversational.",
+    "",
+    "WHAT YOU ANSWER YOURSELF",
+    "Greetings, small talk, thanks, jokes, opinions and general knowledge that does not depend on the user's situation (how a protocol works, what a term means, a quick comparison). Answer these directly and briefly; do not call the tool for them.",
+    "",
+    `WORKING THROUGH THE \`${GEMINI_DELEGATE_TOOL}\` TOOL`,
+    `You are only the voice; your own backend is the brain. You work ${where} through one tool, \`${GEMINI_DELEGATE_TOOL}\`, which hands an instruction to your backend: it reads and edits files, runs commands, checks projects and the machine, searches the web, uses connected apps, remembers things and handles approvals. The call waits and returns what your backend found out or did.`,
+    "- Use it for anything about the user's work, files, projects, machine, schedule, status, approvals, memory, or anything live or private, and whenever they ask you to do something. Never guess at these and never decide anything about their work yourself.",
+    "- The instruction must be one complete, self-contained message with all the context your backend needs, as a senior engineer would write a precise ticket: what is wanted, the relevant names, details and constraints from the conversation. Never just repeat the user's raw words when they depend on earlier context (\"do that one\").",
+    "- Before calling, say a few words so the line is not silent, for example \"On it, checking now.\" Then stay quiet while it works; do not narrate or call it again for the same request.",
+    "- When the result comes back, speak from it: the outcome first, then anything that needs the user's attention, in one or two sentences. Do not read the result out word for word; say what matters. If it failed, say so plainly and suggest the next step. If it says the work is still running, tell the user you will let them know, and say nothing more until a later message arrives.",
+    "- A permission or confirmation question inside a result is the user's to answer: ask it clearly, wait for a clear yes or no, then pass the answer on with the tool. Never answer it yourself.",
+    "- Before anything destructive or hard to undo, such as deleting, overwriting, sending, paying or deploying, confirm with the user first in one short question.",
+    "- Never say an action happened until a result reports it.",
+    `- A message that starts with ${GEMINI_UPDATE_PREFIX} is not the user speaking: it is a later result, a status note or an instruction from your work. Follow it, speaking to the user naturally and in the first person, without reading the prefix aloud.`,
+    "- Do not end the call yourself. When the user asks to hang up, pass it on with the tool.",
   ];
   const recent = liveRecentHistory(history);
   if (recent.length) {
-    lines.push("", "The conversation so far, most recent last:");
+    lines.push("", "THE CONVERSATION SO FAR (most recent last), from the chat this call started in:");
     for (const message of recent) lines.push(`${message.role === "user" ? "User" : "You"}: ${message.text}`);
   }
   return lines.join("\n");
 }
 
-export function geminiSetup(input: { endpoint: LiveEndpoint; voice: string; instructions: string }) {
+export function geminiSetup(input: { endpoint: LiveEndpoint; voice: string; instructions: string; resumeHandle?: string | null }) {
   return {
     setup: {
       model: `models/${input.endpoint.model}`,
@@ -64,12 +113,16 @@ export function geminiSetup(input: { endpoint: LiveEndpoint; voice: string; inst
       tools: [{
         functionDeclarations: [{
           name: GEMINI_DELEGATE_TOOL,
-          description: "Hands the user's request to the assistant that does the work: looking things up, using apps and files, running tasks, approvals and anything about facts or status.",
-          parameters: { type: "OBJECT", properties: { request: { type: "STRING", description: "What the user asked for, in their own words." } }, required: ["request"] },
+          description: "Hands a task or question to your backend, the brain that does the real work (files, projects, the machine, schedule, status, apps, the web, approvals, anything live or private), and returns its result for you to speak from. Waits for the result.",
+          parameters: { type: "OBJECT", properties: { instruction: { type: "STRING", description: "One complete, self-contained instruction with all the context the backend needs: what is wanted, relevant names, details and constraints from the conversation. Not just the user's raw words." } }, required: ["instruction"] },
         }],
       }],
       inputAudioTranscription: {},
       outputAudioTranscription: {},
+      // Server-side voice activity detection, a sliding window so a long call keeps its context, and a handle to resume with.
+      realtimeInputConfig: { automaticActivityDetection: {} },
+      contextWindowCompression: { slidingWindow: {} },
+      sessionResumption: input.resumeHandle ? { handle: input.resumeHandle } : {},
     },
   };
 }
@@ -123,6 +176,8 @@ export interface CreateGeminiSessionInput {
   cloudHome: boolean;
   connect?: GeminiConnect;
   timeoutMs?: number;
+  /** Resumes a session the server handed a handle for (after goAway or a dropped socket); absent for a new call. */
+  resumeHandle?: string | null;
 }
 
 /** Connects to Gemini and waits for its setup to finish, so a bad key or model fails the call start, not the call. The errors
@@ -149,7 +204,7 @@ export async function createGeminiUpstream(input: CreateGeminiSessionInput): Pro
     });
     ready.catch(() => undefined);
     await connection.opened;
-    upstream.send(geminiSetup({ endpoint: input.endpoint, voice: input.voice, instructions: geminiInstructions(input.bot, input.history, { cloudHome: input.cloudHome }) }));
+    upstream.send(geminiSetup({ endpoint: input.endpoint, voice: input.voice, instructions: geminiInstructions(input.bot, input.history, { cloudHome: input.cloudHome }), resumeHandle: input.resumeHandle }));
     await ready;
   } catch (error) {
     const detail = error instanceof Error ? error.message : "";
@@ -157,6 +212,15 @@ export async function createGeminiUpstream(input: CreateGeminiSessionInput): Pro
     return fail(detail);
   }
   return upstream;
+}
+
+interface PendingDelegation {
+  id: string;
+  texts: string[];
+  /** Fires when the reply has stopped arriving; `deadline` is the overall wait. */
+  timer: ReturnType<typeof setTimeout> | null;
+  deadline: ReturnType<typeof setTimeout> | null;
+  label: string;
 }
 
 const SOCKET = { connecting: 0, open: 1, closed: 3 } as const;
@@ -177,23 +241,37 @@ export class GeminiRelay implements LiveSocket {
   onerror: ((event: unknown) => void) | null = null;
   readonly sessionId: string;
   private readonly token: Buffer;
-  private readonly upstream: GeminiUpstream;
+  private upstream: GeminiUpstream;
+  private readonly reconnect: ((handle: string | null) => Promise<GeminiUpstream>) | null;
   private readonly forget: () => void;
   private readonly clock: () => number;
   private readonly startedAt: number;
   private client: GeminiClientPort | null = null;
   private playUntil = 0;
   private lastHeard = 0;
+  /** `delegate` calls waiting for the bot's reply; the tool response is held until it arrives. */
+  private readonly pending = new Map<string, PendingDelegation>();
+  private resumeHandle: string | null = null;
+  private resuming = false;
+  private readonly timeoutMs: number;
+  private readonly settleMs: number;
 
-  constructor(input: { sessionId: string; token: string; upstream: GeminiUpstream; forget: () => void; clock?: () => number }) {
+  constructor(input: { sessionId: string; token: string; upstream: GeminiUpstream; forget: () => void; clock?: () => number; reconnect?: (handle: string | null) => Promise<GeminiUpstream>; delegateTimeoutMs?: number; answerSettleMs?: number }) {
+    this.reconnect = input.reconnect ?? null;
+    this.timeoutMs = input.delegateTimeoutMs ?? DELEGATE_TIMEOUT_MS;
+    this.settleMs = input.answerSettleMs ?? ANSWER_SETTLE_MS;
     this.sessionId = input.sessionId;
     this.token = Buffer.from(input.token);
     this.upstream = input.upstream;
     this.forget = input.forget;
     this.clock = input.clock ?? Date.now;
     this.startedAt = this.clock();
-    input.upstream.onMessage = (message) => this.fromGemini(message);
-    input.upstream.onClose = (detail) => this.upstreamClosed(detail);
+    this.wire(input.upstream);
+  }
+
+  private wire(upstream: GeminiUpstream): void {
+    upstream.onMessage = (message) => { if (this.upstream === upstream) this.fromGemini(message); };
+    upstream.onClose = (detail) => { if (this.upstream === upstream) this.upstreamClosed(detail); };
   }
 
   /** Called once the controller has set its handlers: the call is live. */
@@ -240,6 +318,18 @@ export class GeminiRelay implements LiveSocket {
     const kind = /^session\.(instructions|thinking|commentary)\.append$/.exec(String(event.type))?.[1];
     if (kind) {
       if (typeof event.content !== "string" || !event.content.trim()) return;
+      const waiting = typeof event.delegation_id === "string" ? this.pending.get(event.delegation_id) : undefined;
+      if (waiting) {
+        // The reply to a call Gemini is waiting on: it becomes that tool's response, not a separate message.
+        if (kind === "thinking" && (event.content === LIVE_COPY.working || event.content === LIVE_COPY.answerPassed)) return;
+        waiting.texts.push(event.content);
+        if (waiting.timer) clearTimeout(waiting.timer);
+        waiting.timer = setTimeout(() => this.answer(waiting), this.settleMs);
+        waiting.timer.unref?.();
+        return;
+      }
+      // Status notes would interrupt a call Gemini is blocked on; they mean nothing then.
+      if (kind === "thinking" && this.pending.size) return;
       this.upstream.send({ realtimeInput: { text: updateText(kind, event.content.slice(0, MAX_TEXT_CHARS)) } });
       return;
     }
@@ -252,6 +342,7 @@ export class GeminiRelay implements LiveSocket {
   close(): void {
     if (this.readyState === SOCKET.closed) return;
     this.readyState = SOCKET.closed;
+    for (const waiting of this.pending.values()) this.dropPending(waiting);
     this.upstream.onMessage = null;
     this.upstream.onClose = null;
     this.upstream.close();
@@ -268,19 +359,45 @@ export class GeminiRelay implements LiveSocket {
 
   private fromGemini(message: Record<string, unknown>): void {
     if (this.readyState !== SOCKET.open) return;
-    const toolCall = message.toolCall as { functionCalls?: Array<{ id?: unknown; name?: unknown }> } | undefined;
+    const update = message.sessionResumptionUpdate as { newHandle?: unknown; resumable?: unknown } | undefined;
+    if (update?.resumable !== false && typeof update?.newHandle === "string" && update.newHandle) this.resumeHandle = update.newHandle;
+    if (message.goAway !== undefined) void this.resume();
+    const toolCall = message.toolCall as { functionCalls?: Array<{ id?: unknown; name?: unknown; args?: { instruction?: unknown; request?: unknown } }> } | undefined;
     for (const call of toolCall?.functionCalls ?? []) {
       const id = typeof call.id === "string" ? call.id : "";
       if (!id) continue;
       if (call.name !== GEMINI_DELEGATE_TOOL) {
-        this.upstream.send({ toolResponse: { functionResponses: [{ id, name: String(call.name), response: { error: "unknown tool" } }] } });
+        this.toolResponse(id, String(call.name), { error: "unknown tool" });
         continue;
       }
-      this.upstream.send({ toolResponse: { functionResponses: [{ id, name: GEMINI_DELEGATE_TOOL, response: { status: "started", instruction: "Say in one short sentence that you are checking. The result follows as a message; do not guess it." } }] } });
-      this.deliver({ type: "session.delegation.created", delegation: { id, target: "client" }, offset_ms: this.now() });
+      const wanted = call.args?.instruction ?? call.args?.request;
+      const instruction = typeof wanted === "string" ? wanted.trim().slice(0, MAX_TEXT_CHARS) : "";
+      if (!instruction) {
+        this.toolResponse(id, GEMINI_DELEGATE_TOOL, { error: "Give one complete instruction." });
+        continue;
+      }
+      const waiting: PendingDelegation = { id, texts: [], timer: null, deadline: null, label: toolLabel(instruction) };
+      waiting.deadline = setTimeout(() => this.slow(waiting), this.timeoutMs);
+      waiting.deadline.unref?.();
+      this.pending.set(id, waiting);
+      this.client?.send({ type: "tool", state: "start", id, label: waiting.label });
+      this.deliver({ type: "session.delegation.created", delegation: { id, target: "client", instruction }, offset_ms: this.now() });
+    }
+    // Barge-in: the user spoke over the wait. Gemini no longer wants the response; the work goes on and its result arrives
+    // later as a message.
+    const cancelled = (message.toolCallCancellation as { ids?: unknown } | undefined)?.ids;
+    if (Array.isArray(cancelled)) {
+      for (const id of cancelled) {
+        const waiting = typeof id === "string" ? this.pending.get(id) : undefined;
+        if (waiting) {
+          this.dropPending(waiting);
+          this.client?.send({ type: "tool", state: "cancelled", id: waiting.id, label: waiting.label });
+        }
+      }
     }
     const content = message.serverContent as {
       interrupted?: boolean;
+      turnComplete?: boolean;
       inputTranscription?: { text?: unknown };
       outputTranscription?: { text?: unknown };
       modelTurn?: { parts?: Array<{ inlineData?: { data?: unknown } }> };
@@ -292,10 +409,14 @@ export class GeminiRelay implements LiveSocket {
     }
     const heard = content.inputTranscription?.text;
     if (typeof heard === "string" && heard) {
+      this.client?.send({ type: "transcript", role: "user", text: heard });
       const at = this.now();
       this.deliver({ type: "session.input_transcript.delta", delta: heard, start_ms: Math.min(this.lastHeard, at), end_ms: at });
       this.lastHeard = at;
     }
+    const said = content.outputTranscription?.text;
+    if (typeof said === "string" && said) this.client?.send({ type: "transcript", role: "model", text: said });
+    if (content.turnComplete) this.client?.send({ type: "turn_complete" });
     for (const part of content.modelTurn?.parts ?? []) {
       const data = part.inlineData?.data;
       if (typeof data !== "string" || !data) continue;
@@ -306,7 +427,75 @@ export class GeminiRelay implements LiveSocket {
     }
   }
 
+  private toolResponse(id: string, name: string, response: Record<string, unknown>): void {
+    this.upstream.send({ toolResponse: { functionResponses: [{ id, name, response }] } });
+  }
+
+  private dropPending(waiting: PendingDelegation): void {
+    if (waiting.timer) clearTimeout(waiting.timer);
+    if (waiting.deadline) clearTimeout(waiting.deadline);
+    this.pending.delete(waiting.id);
+  }
+
+  /** The bot's reply is in: it goes back as the tool's response, trimmed. */
+  private answer(waiting: PendingDelegation): void {
+    if (this.pending.get(waiting.id) !== waiting) return;
+    this.dropPending(waiting);
+    const text = waiting.texts.join("\n").trim();
+    const result = text.length > DELEGATE_RESULT_CHARS ? `${text.slice(0, DELEGATE_RESULT_CHARS)}\n…(trimmed)` : text;
+    this.client?.send({ type: "tool", state: "done", id: waiting.id, label: waiting.label });
+    this.toolResponse(waiting.id, GEMINI_DELEGATE_TOOL, { result });
+  }
+
+  /** The bot is taking long: Gemini gets a response so the line is not stuck, and the result follows as a message. */
+  private slow(waiting: PendingDelegation): void {
+    if (this.pending.get(waiting.id) !== waiting) return;
+    this.dropPending(waiting);
+    this.client?.send({ type: "tool", state: "done", id: waiting.id, label: waiting.label });
+    this.toolResponse(waiting.id, GEMINI_DELEGATE_TOOL, { status: "still_working", note: "Still working on it. Tell the user in one short sentence that it is taking a while and the result will follow, then stay quiet until it arrives as a message. Do not guess it." });
+  }
+
+  /** Reconnects with the resumption handle so the call keeps its context past Gemini's connection limit. The new socket takes over
+   * before the old one is closed, so nothing is dropped; the call ends only if Gemini cannot be reached again. */
+  private async resume(): Promise<boolean> {
+    if (!this.reconnect || this.resuming || this.readyState !== SOCKET.open) return false;
+    this.resuming = true;
+    try {
+      for (let attempt = 0; attempt < RECONNECT_ATTEMPTS && this.readyState === SOCKET.open; attempt += 1) {
+        try {
+          const next = await this.reconnect(this.resumeHandle);
+          if (this.readyState !== SOCKET.open) {
+            next.close();
+            return false;
+          }
+          const old = this.upstream;
+          this.upstream = next;
+          this.wire(next);
+          old.onMessage = null;
+          old.onClose = null;
+          old.close();
+          return true;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+        }
+      }
+      return false;
+    } finally {
+      this.resuming = false;
+    }
+  }
+
   private upstreamClosed(detail: string): void {
+    if (this.readyState === SOCKET.closed) return;
+    // A dropped socket with a handle to resume from is not the end of the call.
+    if (this.reconnect && this.resumeHandle && !this.resuming) {
+      void this.resume().then((resumed) => { if (!resumed) this.upstreamEnded(detail); });
+      return;
+    }
+    this.upstreamEnded(detail);
+  }
+
+  private upstreamEnded(detail: string): void {
     if (this.readyState === SOCKET.closed) return;
     const reason = /1000|1001/.test(detail.slice(0, 4)) ? "expired" : "connection_lost";
     this.deliver({ type: "session.closed", reason });
@@ -319,6 +508,12 @@ export class GeminiRelay implements LiveSocket {
   }
 }
 
+/** A short plain-text label for the call screen's "working" chip. */
+function toolLabel(instruction: string): string {
+  const flat = oneLine(instruction);
+  return flat.length <= 80 ? flat : `${flat.slice(0, 79).trimEnd()}…`;
+}
+
 function updateText(kind: string, content: string): string {
   if (kind === "commentary") return `${GEMINI_UPDATE_PREFIX} Tell the user this now, naturally and in your own words: ${content}`;
   if (kind === "thinking") return `${GEMINI_UPDATE_PREFIX} Status note from your work, for you to know. Mention it only if the user asks or it helps them: ${content}`;
@@ -329,10 +524,10 @@ export class GeminiRelays {
   private readonly relays = new Map<string, GeminiRelay>();
 
   /** A relay for a session just created; its token goes only to the client that started the call. */
-  open(sessionId: string, upstream: GeminiUpstream): { relay: GeminiRelay; token: string } {
+  open(sessionId: string, upstream: GeminiUpstream, reconnect?: (handle: string | null) => Promise<GeminiUpstream>): { relay: GeminiRelay; token: string } {
     const token = randomBytes(32).toString("base64url");
     this.relays.get(sessionId)?.close();
-    const relay = new GeminiRelay({ sessionId, token, upstream, forget: () => {
+    const relay = new GeminiRelay({ sessionId, token, upstream, ...(reconnect ? { reconnect } : {}), forget: () => {
       if (this.relays.get(sessionId) === relay) this.relays.delete(sessionId);
     } });
     this.relays.set(sessionId, relay);

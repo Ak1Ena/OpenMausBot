@@ -477,13 +477,15 @@ export class LiveCallController {
         this.touch(call);
         return;
       case "session.delegation.created": {
-        const delegation = event.delegation as { id?: unknown; target?: unknown } | undefined;
+        const delegation = event.delegation as { id?: unknown; target?: unknown; instruction?: unknown } | undefined;
         if (delegation?.target !== "client" || typeof delegation.id !== "string") return;
         const id = delegation.id;
         const offset = Number(event.offset_ms) || 0;
         call.stats.delegations += 1;
         this.touch(call);
-        this.later(call, () => this.delegate(call, id, offset), DELEGATION_SETTLE_MS);
+        // Gemini writes the work out as one complete instruction; the other providers send none and the person's words are used.
+        const instruction = typeof delegation.instruction === "string" ? delegation.instruction.trim() : "";
+        this.later(call, () => this.delegate(call, id, offset, instruction), DELEGATION_SETTLE_MS);
         return;
       }
       case "session.usage.updated":
@@ -506,7 +508,7 @@ export class LiveCallController {
   }
 
 
-  private async delegate(call: Call, id: string, offsetMs: number): Promise<void> {
+  private async delegate(call: Call, id: string, offsetMs: number, instruction = ""): Promise<void> {
     if (call.state.status !== "live" || call.goodbye) return;
     const heard = call.transcript.takeRequestParts(offsetMs);
     const said = heard.text;
@@ -542,7 +544,7 @@ export class LiveCallController {
       this.append(call, "thinking", decision.copy, id);
       return;
     }
-    if (!said) {
+    if (!said && !instruction) {
       call.stats.notHeard += 1;
       this.append(call, "instructions", LIVE_COPY.notHeard, id);
       return;
@@ -551,7 +553,7 @@ export class LiveCallController {
     call.stats.sentToBot += 1;
     this.append(call, "thinking", LIVE_COPY.working, id);
     try {
-      const result = await this.deps.send({ auth: call.auth, botId: call.state.botId, threadId: call.state.threadId, text: said, callId: call.state.callId });
+      const result = await this.deps.send({ auth: call.auth, botId: call.state.botId, threadId: call.state.threadId, text: instruction || said, callId: call.state.callId });
       if (result.kind === "queued") call.queuedIds.add(result.queueId);
       else if (result.kind === "steered") {
         call.pendingCall.add(result.messageId);

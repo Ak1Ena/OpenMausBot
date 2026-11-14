@@ -68,9 +68,10 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
       geminiRefusal: (auth) => geminiLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),
       createSession: async ({ key, endpoint, sdp, botId, threadId, voice }) => {
         if (endpoint.provider === "gemini") {
-          const upstream = await createGeminiUpstream({ key, endpoint, voice: voice || DEFAULT_GEMINI_LIVE_VOICE, bot: input.bot(botId), history: input.history(threadId), cloudHome: input.cloudHome, ...(input.geminiConnect ? { connect: input.geminiConnect } : {}) });
+          const session = { key, endpoint, voice: voice || DEFAULT_GEMINI_LIVE_VOICE, bot: input.bot(botId), history: input.history(threadId), cloudHome: input.cloudHome, ...(input.geminiConnect ? { connect: input.geminiConnect } : {}) };
+          const upstream = await createGeminiUpstream(session);
           const sessionId = `gemini_${randomUUID()}`;
-          const { token } = geminiRelays.open(sessionId, upstream);
+          const { token } = geminiRelays.open(sessionId, upstream, (resumeHandle) => createGeminiUpstream({ ...session, resumeHandle }));
           return { sessionId, gemini: { type: "gemini", path: `/api/live/gemini/${sessionId}`, token, inputRate: 16000, outputRate: 24000 } };
         }
         if (endpoint.provider !== "fish") {
