@@ -38,7 +38,7 @@ function privacyLabelOf(privacy: ChatHeadPrivacy): string | null {
 export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false }: {
   bot: Bot;
   switcher?: boolean;
-  avatar: Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
+  avatar: Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated" | "working">;
   privacy: ChatHeadPrivacy;
   onToggle: () => void;
 }) {
